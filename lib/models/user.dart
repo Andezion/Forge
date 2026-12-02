@@ -1,4 +1,5 @@
 import '../l10n/l10n.dart';
+import 'exercise.dart';
 
 class ExerciseMax {
   final String exerciseId;
@@ -202,6 +203,8 @@ class UserProfile {
   final SessionDuration? sessionDuration;
   final List<String> injuries;
 
+  final Map<MuscleGroup, double> injuryMuscleCoefficients;
+
   UserProfile({
     required this.goals,
     required this.experienceLevel,
@@ -214,6 +217,7 @@ class UserProfile {
     this.trainingDaysPerWeek,
     this.sessionDuration,
     this.injuries = const [],
+    this.injuryMuscleCoefficients = const {},
   });
 
   Map<String, dynamic> toJson() {
@@ -281,6 +285,7 @@ class UserProfile {
     int? trainingDaysPerWeek,
     SessionDuration? sessionDuration,
     List<String>? injuries,
+    Map<MuscleGroup, double>? injuryMuscleCoefficients,
   }) {
     return UserProfile(
       goals: goals ?? this.goals,
@@ -294,6 +299,8 @@ class UserProfile {
       trainingDaysPerWeek: trainingDaysPerWeek ?? this.trainingDaysPerWeek,
       sessionDuration: sessionDuration ?? this.sessionDuration,
       injuries: injuries ?? this.injuries,
+      injuryMuscleCoefficients:
+          injuryMuscleCoefficients ?? this.injuryMuscleCoefficients,
     );
   }
 }
