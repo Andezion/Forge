@@ -8,6 +8,7 @@ import '../models/exercise.dart';
 import '../models/workout.dart';
 import '../models/workout_history.dart';
 import '../models/ai_suggested_workout.dart';
+import '../models/injury_assessment.dart';
 import '../models/nutrition_profile.dart';
 import '../models/overall_rank_result.dart';
 import '../models/strength_rank.dart';
@@ -641,6 +642,124 @@ Return ONLY JSON: {"rank": "wooden"|"stone"|"iron"|"bronze"|"silver"|"gold"|"dia
     } catch (e) {
       lastError = 'Groq request failed: $e';
       debugPrint('[GROQ] estimateRankFromPartialProfile error: $e');
+      return null;
+    }
+  }
+
+  Future<InjuryAssessment?> assessInjury({
+    required String injury,
+    String details = '',
+    int? age,
+    String? experienceLevel,
+    String languageCode = 'en',
+  }) async {
+    lastError = null;
+    if (!_hasApiKey()) return null;
+
+    final groups = MuscleGroup.values
+        .where((g) => g != MuscleGroup.cardio)
+        .map((g) => g.name)
+        .join(', ');
+    final language = switch (languageCode) {
+      'ru' => 'Russian',
+      'pl' => 'Polish',
+      _ => 'English',
+    };
+
+    final prompt = '''
+Assess how an injury or physical limitation should restrict strength training.
+
+INJURY / LIMITATION: "$injury"
+USER'S DESCRIPTION: ${details.trim().isEmpty ? 'none given — assume a typical, moderate, currently healed-but-sensitive case' : '"${details.trim()}"'}
+Athlete age: ${age ?? 'unknown'}
+Experience: ${experienceLevel ?? 'unknown'}
+
+Output a LOAD COEFFICIENT from 0.0 to 1.0:
+- 1.0 = no real limitation, train normally
+- 0.8-0.9 = minor discomfort, slightly reduce load on affected areas
+- 0.5-0.7 = moderate injury, noticeably reduced load, avoid heavy/max efforts
+- 0.2-0.4 = severe / recent injury or post-surgery, only light rehab-style work
+- 0.0-0.1 = the area cannot be loaded at all (missing limb, amputation, paralysis, acute fracture)
+
+Then give a coefficient for EACH affected muscle group (same 0.0-1.0 scale).
+Allowed muscle groups: $groups
+Only list groups that are actually affected; unaffected groups are assumed 1.0.
+Example: a missing arm → biceps, triceps, forearms, wrists ≈ 0.0; chest, shoulders ≈ 0.1; back ≈ 0.5.
+Example: mild knee pain → legs 0.7, glutes 0.85, calves 0.85.
+
+Return ONLY JSON (no markdown):
+{"coefficient": 0.6, "muscles": {"legs": 0.5, "glutes": 0.7}, "reasoning": "1-2 sentences in $language explaining the rating and what to avoid"}''';
+
+    try {
+      final response = await http.post(
+        Uri.parse(_groqApiUrl),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $_resolvedKey',
+        },
+        body: jsonEncode({
+          'model': _model,
+          'reasoning_effort': 'low',
+          'temperature': 0.2,
+          'max_tokens': 800,
+          'messages': [
+            {
+              'role': 'system',
+              'content':
+                  'You are a sports physiotherapist and strength coach. Rate injury severity conservatively. Respond with valid JSON only.',
+            },
+            {'role': 'user', 'content': prompt},
+          ],
+        }),
+      ).timeout(const Duration(seconds: 15));
+
+      if (response.statusCode != 200) {
+        lastError = 'Groq API error ${response.statusCode}';
+        debugPrint('[GROQ] assessInjury ${response.statusCode}: ${response.body}');
+        return null;
+      }
+
+      final data = jsonDecode(response.body);
+      var content = (data['choices'][0]['message']['content'] as String).trim();
+      if (content.startsWith('```')) {
+        content = content
+            .replaceFirst(RegExp(r'^```[a-z]*\n?'), '')
+            .replaceFirst(RegExp(r'\n?```$'), '')
+            .trim();
+      }
+      final parsed = jsonDecode(content) as Map<String, dynamic>;
+      final overall =
+          ((parsed['coefficient'] as num?)?.toDouble() ?? 1.0).clamp(0.0, 1.0);
+
+      final muscles = <MuscleGroup, double>{};
+      final rawMuscles = parsed['muscles'];
+      if (rawMuscles is Map) {
+        for (final e in rawMuscles.entries) {
+          final group = MuscleGroup.values
+              .where((g) => g.name == e.key.toString().toLowerCase())
+              .firstOrNull;
+          if (group == null || group == MuscleGroup.cardio) continue;
+          if (e.value is! num) continue;
+          muscles[group] = (e.value as num).toDouble().clamp(0.0, 1.0);
+        }
+      }
+
+      return InjuryAssessment(
+        injury: injury,
+        details: details,
+        coefficient: overall,
+        muscleCoefficients: muscles,
+        reasoning: parsed['reasoning'] as String? ?? '',
+        source: InjuryAssessmentSource.ai,
+        assessedAt: DateTime.now(),
+      );
+    } on TimeoutException {
+      lastError = 'Groq request timed out. Check your connection and try again.';
+      debugPrint('[GROQ] assessInjury error: timeout');
+      return null;
+    } catch (e) {
+      lastError = 'Groq request failed: $e';
+      debugPrint('[GROQ] assessInjury error: $e');
       return null;
     }
   }
