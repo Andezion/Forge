@@ -6,6 +6,7 @@ import '../models/workout_history.dart';
 import '../models/wellness_entry.dart';
 import '../models/user.dart';
 import '../models/exercise.dart';
+import '../models/injury_assessment.dart';
 import 'progression_service.dart';
 import 'wellness_service.dart';
 import 'data_manager.dart';
@@ -92,6 +93,7 @@ class WorkoutRecommendationService extends ChangeNotifier {
       trainingDaysPerWeek: _profileService.trainingDaysPerWeek,
       sessionDuration: sessionDuration,
       injuries: _profileService.injuries,
+      injuryMuscleCoefficients: _profileService.injuryMuscleCoefficients,
     );
 
     final factors = _analyzeFactors(histories, recentWellness, profile);
@@ -102,6 +104,7 @@ class WorkoutRecommendationService extends ChangeNotifier {
       selectedWorkout,
       histories,
       profile: profile,
+      dropContraindicated: true,
     );
 
     final adjustedWorkout = adjustedResult['workout'] as Workout;
@@ -231,6 +234,7 @@ class WorkoutRecommendationService extends ChangeNotifier {
     factors['trainingFocus'] = profile.trainingFocus;
     factors['gender'] = profile.gender?.name;
     factors['injuries'] = profile.injuries;
+    factors['injuryMuscleCoefficients'] = profile.injuryMuscleCoefficients;
     factors['sessionDuration'] = profile.sessionDuration;
     factors['trainingDaysPerWeek'] = profile.trainingDaysPerWeek ?? 3;
 
@@ -317,21 +321,14 @@ class WorkoutRecommendationService extends ChangeNotifier {
       }
     }
 
-    final injuries = factors['injuries'] as List<String>? ?? [];
-    if (injuries.isNotEmpty) {
-      final injuryMuscles =
-          _muscleBalanceService.getMuscleGroupPriorities(injuries);
+    final injuryCoefs =
+        factors['injuryMuscleCoefficients'] as Map<MuscleGroup, double>? ??
+            const {};
+    if (injuryCoefs.isNotEmpty) {
       for (var exercise in workout.exercises) {
-        for (var mg in exercise.exercise.muscleGroups) {
-          if (injuryMuscles.containsKey(mg.group)) {
-            final penalty = switch (mg.intensity) {
-              MuscleGroupIntensity.primary => 25.0,
-              MuscleGroupIntensity.secondary => 12.0,
-              MuscleGroupIntensity.stabilizer => 5.0,
-            };
-            score -= penalty;
-          }
-        }
+        final k = InjuryCoefficients.forExercise(exercise.exercise, injuryCoefs);
+        score -= (1.0 - k) * 40.0;
+        if (InjuryCoefficients.isContraindicated(k)) score -= 30.0;
       }
     }
 
@@ -432,6 +429,7 @@ class WorkoutRecommendationService extends ChangeNotifier {
       trainingDaysPerWeek: _profileService.trainingDaysPerWeek,
       sessionDuration: sessionDuration,
       injuries: _profileService.injuries,
+      injuryMuscleCoefficients: _profileService.injuryMuscleCoefficients,
     );
 
     final factors = _analyzeFactors(histories, recentWellness, profile);
@@ -706,6 +704,7 @@ class WorkoutRecommendationService extends ChangeNotifier {
       trainingDaysPerWeek: _profileService.trainingDaysPerWeek,
       sessionDuration: sessionDuration2,
       injuries: _profileService.injuries,
+      injuryMuscleCoefficients: _profileService.injuryMuscleCoefficients,
     );
 
     final todayWellness = _wellnessService.entries.isNotEmpty
@@ -717,6 +716,7 @@ class WorkoutRecommendationService extends ChangeNotifier {
       histories,
       profile: profile,
       todayWellness: todayWellness,
+      dropContraindicated: true,
     );
     return result['workout'] as Workout;
   }
