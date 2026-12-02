@@ -2,7 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:dyplom/l10n/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
 import '../services/profile_service.dart';
+import '../services/settings_service.dart';
+import '../services/injury_assessment_service.dart';
+import '../services/workout_recommendation_service.dart';
 import '../models/user.dart';
+import '../models/injury_assessment.dart';
+import '../utils/muscle_group_utils.dart';
 import '../constants/app_colors.dart';
 import '../constants/app_text_styles.dart';
 import '../utils/units.dart';
@@ -27,6 +32,9 @@ class _AboutMeScreenState extends State<AboutMeScreen> {
 
   final List<String> _focusList = [];
   final List<String> _injuryList = [];
+  final Map<String, String> _injuryDetails = {};
+  final Map<String, InjuryAssessment> _injuryAssessments = {};
+  final Set<String> _assessingInjuries = {};
 
   static const List<String> _suggestedFocus = [
     'legs',
@@ -80,6 +88,8 @@ class _AboutMeScreenState extends State<AboutMeScreen> {
         : TrainingIntensity.moderate;
     _focusList.addAll(profile.trainingFocus);
     _injuryList.addAll(profile.injuries);
+    _injuryDetails.addAll(profile.injuryDetails);
+    _injuryAssessments.addAll(profile.injuryAssessments);
 
     _gender = profile.gender != null
         ? Gender.values.firstWhere((e) => e.name == profile.gender,
@@ -389,23 +399,23 @@ class _AboutMeScreenState extends State<AboutMeScreen> {
                       .copyWith(color: AppColors.textSecondary),
                 ),
                 const SizedBox(height: 8),
-                if (_injuryList.isNotEmpty)
+                if (_injuryList.isNotEmpty) ...[
                   Wrap(
                     spacing: 8,
                     runSpacing: 4,
                     children: _injuryList
-                        .map((f) => Chip(
-                              label: Text(_chipLabel(f, l10n)),
-                              backgroundColor:
-                                  Colors.red.withValues(alpha: 0.1),
-                              side: BorderSide(
-                                  color: Colors.red.withValues(alpha: 0.4)),
-                              onDeleted: () =>
-                                  setState(() => _injuryList.remove(f)),
-                              deleteIconColor: Colors.red,
-                            ))
+                        .map((f) => _buildInjuryChip(f, l10n))
                         .toList(),
                   ),
+                  const SizedBox(height: 4),
+                  Text(
+                    l10n.injuryTapToEdit,
+                    style: AppTextStyles.caption
+                        .copyWith(color: AppColors.textSecondary),
+                  ),
+                  const SizedBox(height: 8),
+                  _buildInjuryDisclaimer(l10n),
+                ],
                 const SizedBox(height: 8),
                 _buildAutocompleteChipInput(
                   controller: _injuryController,
@@ -413,7 +423,10 @@ class _AboutMeScreenState extends State<AboutMeScreen> {
                   labelOf: (s) => _chipLabel(s, l10n),
                   currentList: _injuryList,
                   hint: l10n.hintInjuries,
-                  onAdd: (val) => setState(() => _injuryList.add(val)),
+                  onAdd: (val) {
+                    setState(() => _injuryList.add(val));
+                    _assessInjury(val, showErrors: false);
+                  },
                 ),
               ],
             ),
@@ -440,6 +453,548 @@ class _AboutMeScreenState extends State<AboutMeScreen> {
           ],
         ),
       ),
+    );
+  }
+
+  InjuryAssessment _assessmentFor(String injury) =>
+      _injuryAssessments[injury] ??
+      InjuryAssessmentService.heuristic(
+          injury: injury, details: _injuryDetails[injury] ?? '');
+
+  static Color _coefColor(double k) {
+    if (k >= 0.75) return AppColors.success;
+    if (k >= 0.45) return Colors.orange;
+    return Colors.red;
+  }
+
+  String _coefLevel(double k, AppLocalizations l10n) {
+    if (k >= 0.95) return l10n.injuryLevelNone;
+    if (k >= 0.75) return l10n.injuryLevelMild;
+    if (k >= 0.45) return l10n.injuryLevelModerate;
+    if (k >= InjuryCoefficients.excludeThreshold) return l10n.injuryLevelSevere;
+    return l10n.injuryLevelExcluded;
+  }
+
+  Future<void> _assessInjury(String injury, {bool showErrors = true}) async {
+    if (_assessingInjuries.contains(injury)) return;
+    final settings = Provider.of<SettingsService>(context, listen: false);
+    if (!showErrors && (settings.groqApiKey?.isEmpty ?? true)) return;
+    final l10n = AppLocalizations.of(context)!;
+    final messenger = ScaffoldMessenger.of(context);
+
+    setState(() => _assessingInjuries.add(injury));
+    final service = InjuryAssessmentService(apiKey: settings.groqApiKey);
+    final result = await service.assess(
+      injury: _chipLabel(injury, l10n),
+      details: _injuryDetails[injury] ?? '',
+      age: int.tryParse(_ageController.text.trim()),
+      experienceLevel: _experience?.name,
+      languageCode: l10n.localeName,
+    );
+    if (!mounted) return;
+    setState(() {
+      _assessingInjuries.remove(injury);
+      if (_injuryList.contains(injury) &&
+          result.source == InjuryAssessmentSource.ai) {
+        _injuryAssessments[injury] = InjuryAssessment(
+          injury: injury,
+          details: _injuryDetails[injury] ?? '',
+          coefficient: result.coefficient,
+          muscleCoefficients: result.muscleCoefficients,
+          reasoning: result.reasoning,
+          source: result.source,
+          assessedAt: result.assessedAt,
+        );
+      }
+    });
+    if (showErrors && result.source != InjuryAssessmentSource.ai) {
+      messenger.showSnackBar(SnackBar(
+        content: Text(l10n.injuryAssessFailed(service.lastError ?? '')),
+      ));
+    }
+  }
+
+  Widget _buildInjuryChip(String injury, AppLocalizations l10n) {
+    final assessment = _assessmentFor(injury);
+    final k = assessment.coefficient;
+    final color = _coefColor(k);
+    final busy = _assessingInjuries.contains(injury);
+    return InputChip(
+      label: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(_chipLabel(injury, l10n)),
+          const SizedBox(width: 6),
+          if (busy)
+            const SizedBox(
+              width: 12,
+              height: 12,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          else
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.15),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                '${k.toStringAsFixed(2)}'
+                '${switch (assessment.source) {
+                  InjuryAssessmentSource.ai => ' AI',
+                  InjuryAssessmentSource.manual => ' ✎',
+                  InjuryAssessmentSource.heuristic => '',
+                }}',
+                style: AppTextStyles.caption
+                    .copyWith(color: color, fontWeight: FontWeight.bold),
+              ),
+            ),
+        ],
+      ),
+      backgroundColor: Colors.red.withValues(alpha: 0.1),
+      side: BorderSide(color: Colors.red.withValues(alpha: 0.4)),
+      onPressed: () => _openInjurySheet(injury),
+      onDeleted: () => setState(() {
+        _injuryList.remove(injury);
+        _injuryDetails.remove(injury);
+        _injuryAssessments.remove(injury);
+      }),
+      deleteIconColor: Colors.red,
+    );
+  }
+
+  Future<void> _openInjurySheet(String injury) async {
+    final l10n = AppLocalizations.of(context)!;
+    final detailsController =
+        TextEditingController(text: _injuryDetails[injury] ?? '');
+    var sheetOpen = true;
+
+    final apiKey =
+        Provider.of<SettingsService>(context, listen: false).groqApiKey;
+    final hasAiKey = apiKey != null && apiKey.isNotEmpty;
+    final existing = _injuryAssessments[injury];
+    final isManual = existing?.source == InjuryAssessmentSource.manual;
+    var showManual = !hasAiKey || isManual;
+    var acknowledged = isManual;
+    final Map<String, double> manualRegions = isManual
+        ? Map.of(existing!.regions)
+        : {
+            for (final r in InjuryAssessmentService.guessRegions(
+                '$injury ${_injuryDetails[injury] ?? ''}'))
+              r: _assessmentFor(injury).coefficient,
+          };
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        return StatefulBuilder(
+          builder: (sheetContext, setSheetState) {
+            final assessment = _assessmentFor(injury);
+            final k = assessment.coefficient;
+            final color = _coefColor(k);
+            final busy = _assessingInjuries.contains(injury);
+            final muscles = assessment.muscleCoefficients.entries.toList()
+              ..sort((a, b) => a.value.compareTo(b.value));
+
+            return Padding(
+              padding: EdgeInsets.fromLTRB(
+                20,
+                0,
+                20,
+                20 + MediaQuery.of(sheetContext).viewInsets.bottom,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.healing, color: Colors.red),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _chipLabel(injury, l10n),
+                            style: AppTextStyles.h3
+                                .copyWith(fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    Text(l10n.injuryDetailsLabel, style: AppTextStyles.body1),
+                    const SizedBox(height: 6),
+                    TextField(
+                      controller: detailsController,
+                      minLines: 2,
+                      maxLines: 4,
+                      textCapitalization: TextCapitalization.sentences,
+                      decoration: InputDecoration(
+                        border: const OutlineInputBorder(),
+                        hintText: l10n.injuryDetailsHint,
+                        hintStyle: AppTextStyles.body2
+                            .copyWith(color: AppColors.textSecondary),
+                      ),
+                      onChanged: (v) {
+                        setState(() {
+                          final text = v.trim();
+                          if (text.isEmpty) {
+                            _injuryDetails.remove(injury);
+                          } else {
+                            _injuryDetails[injury] = text;
+                          }
+                          final existing = _injuryAssessments[injury];
+                          if (existing != null &&
+                              existing.source == InjuryAssessmentSource.ai &&
+                              existing.details != text) {
+                            _injuryAssessments.remove(injury);
+                          }
+                        });
+                        setSheetState(() {});
+                      },
+                    ),
+                    const SizedBox(height: 20),
+                    Text(l10n.injuryCoefficient, style: AppTextStyles.body1),
+                    const SizedBox(height: 6),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          k.toStringAsFixed(2),
+                          style: AppTextStyles.h1.copyWith(
+                              color: color, fontWeight: FontWeight.bold),
+                        ),
+                        const SizedBox(width: 10),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Text(
+                            _coefLevel(k, l10n),
+                            style: AppTextStyles.body1.copyWith(color: color),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: LinearProgressIndicator(
+                        value: k,
+                        minHeight: 8,
+                        color: color,
+                        backgroundColor: color.withValues(alpha: 0.15),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      l10n.injuryCoefHint,
+                      style: AppTextStyles.caption
+                          .copyWith(color: AppColors.textSecondary),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Icon(
+                          switch (assessment.source) {
+                            InjuryAssessmentSource.ai => Icons.auto_awesome,
+                            InjuryAssessmentSource.manual => Icons.edit,
+                            InjuryAssessmentSource.heuristic => Icons.rule,
+                          },
+                          size: 16,
+                          color: AppColors.textSecondary,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            switch (assessment.source) {
+                              InjuryAssessmentSource.ai => l10n.injurySourceAi,
+                              InjuryAssessmentSource.manual =>
+                                l10n.injurySourceManual,
+                              InjuryAssessmentSource.heuristic => hasAiKey
+                                  ? l10n.injurySourceHeuristic
+                                  : l10n.injurySourceHeuristicNoKey,
+                            },
+                            style: AppTextStyles.caption
+                                .copyWith(color: AppColors.textSecondary),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (assessment.reasoning.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Text(assessment.reasoning, style: AppTextStyles.body2),
+                    ],
+                    const SizedBox(height: 16),
+                    Text(l10n.injuryAffectedMuscles,
+                        style: AppTextStyles.body1),
+                    const SizedBox(height: 6),
+                    if (muscles.isEmpty)
+                      Text(
+                        l10n.injuryNoMuscles,
+                        style: AppTextStyles.body2
+                            .copyWith(color: AppColors.textSecondary),
+                      )
+                    else
+                      ...muscles.map((e) => Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 3),
+                            child: Row(
+                              children: [
+                                SizedBox(
+                                  width: 110,
+                                  child: Text(
+                                    MuscleGroupUtils.getLabel(e.key),
+                                    style: AppTextStyles.body2,
+                                  ),
+                                ),
+                                Expanded(
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(3),
+                                    child: LinearProgressIndicator(
+                                      value: e.value,
+                                      minHeight: 6,
+                                      color: _coefColor(e.value),
+                                      backgroundColor: _coefColor(e.value)
+                                          .withValues(alpha: 0.15),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  e.value.toStringAsFixed(2),
+                                  style: AppTextStyles.caption,
+                                ),
+                              ],
+                            ),
+                          )),
+                    const SizedBox(height: 20),
+                    if (!hasAiKey)
+                      Text(
+                        l10n.injuryNoAiKey,
+                        style: AppTextStyles.body2
+                            .copyWith(color: AppColors.textSecondary),
+                      ),
+                    if (showManual)
+                        _buildManualEditor(
+                          injury: injury,
+                          l10n: l10n,
+                          regions: manualRegions,
+                          acknowledged: acknowledged,
+                          onChanged: () => setSheetState(() {}),
+                          onAcknowledged: (v) =>
+                              setSheetState(() => acknowledged = v),
+                          onSave: () {
+                            setState(() {
+                              _injuryAssessments[injury] =
+                                  InjuryAssessmentService.manual(
+                                injury: injury,
+                                details: _injuryDetails[injury] ?? '',
+                                regions: manualRegions,
+                              );
+                            });
+                            setSheetState(() {});
+                          },
+                          onReset: assessment.source ==
+                                  InjuryAssessmentSource.manual
+                              ? () {
+                                  setState(() =>
+                                      _injuryAssessments.remove(injury));
+                                  setSheetState(() {});
+                                }
+                              : null,
+                        ),
+                    if (hasAiKey && !showManual)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          onPressed: () =>
+                              setSheetState(() => showManual = true),
+                          icon: const Icon(Icons.tune),
+                          label: Text(l10n.injurySetManually),
+                        ),
+                      ),
+                    const SizedBox(height: 12),
+                    _buildInjuryDisclaimer(l10n),
+                    if (hasAiKey) ...[
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 46,
+                      child: ElevatedButton.icon(
+                        onPressed: busy
+                            ? null
+                            : () async {
+                                final future = _assessInjury(injury);
+                                setSheetState(() {});
+                                await future;
+                                if (sheetOpen) setSheetState(() {});
+                              },
+                        icon: busy
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 2),
+                              )
+                            : const Icon(Icons.auto_awesome),
+                        label: Text(
+                            busy ? l10n.injuryAssessing : l10n.injuryAssessAi),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.primary,
+                          foregroundColor: AppColors.textOnPrimary,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                      ),
+                    ),
+                    ],
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+    sheetOpen = false;
+    detailsController.dispose();
+  }
+
+  String _regionLabel(String key, AppLocalizations l10n) => switch (key) {
+        'arm' => l10n.injuryRegionArm,
+        'leg' => l10n.injuryRegionLeg,
+        _ => _chipLabel(key, l10n),
+      };
+
+  Widget _buildInjuryDisclaimer(AppLocalizations l10n) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.amber.withValues(alpha: 0.12),
+        border: Border.all(color: Colors.amber.withValues(alpha: 0.6)),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.warning_amber_rounded, color: Colors.amber),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(l10n.injuryDisclaimer, style: AppTextStyles.caption),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildManualEditor({
+    required String injury,
+    required AppLocalizations l10n,
+    required Map<String, double> regions,
+    required bool acknowledged,
+    required VoidCallback onChanged,
+    required ValueChanged<bool> onAcknowledged,
+    required VoidCallback onSave,
+    VoidCallback? onReset,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(l10n.injuryManualTitle,
+            style: AppTextStyles.body1.copyWith(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 4),
+        Text(
+          l10n.injuryManualDesc,
+          style: AppTextStyles.body2.copyWith(color: AppColors.textSecondary),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: InjuryAssessmentService.regionKeys.map((key) {
+            final selected = regions.containsKey(key);
+            return FilterChip(
+              label: Text(_regionLabel(key, l10n)),
+              selected: selected,
+              selectedColor: Colors.red.withValues(alpha: 0.15),
+              checkmarkColor: Colors.red,
+              onSelected: (v) {
+                if (v) {
+                  regions[key] = 0.5;
+                } else {
+                  regions.remove(key);
+                }
+                onChanged();
+              },
+            );
+          }).toList(),
+        ),
+        ...regions.entries.map((e) {
+          final color = _coefColor(e.value);
+          return Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(_regionLabel(e.key, l10n),
+                          style: AppTextStyles.body2),
+                    ),
+                    Text(
+                      '${e.value.toStringAsFixed(2)} · ${_coefLevel(e.value, l10n)}',
+                      style: AppTextStyles.caption.copyWith(
+                          color: color, fontWeight: FontWeight.bold),
+                    ),
+                  ],
+                ),
+                Slider(
+                  value: e.value,
+                  min: 0,
+                  max: 1,
+                  divisions: 20,
+                  activeColor: color,
+                  label: e.value.toStringAsFixed(2),
+                  onChanged: (v) {
+                    regions[e.key] = v;
+                    onChanged();
+                  },
+                ),
+              ],
+            ),
+          );
+        }),
+        const SizedBox(height: 4),
+        CheckboxListTile(
+          value: acknowledged,
+          onChanged: (v) => onAcknowledged(v ?? false),
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          controlAffinity: ListTileControlAffinity.leading,
+          title: Text(l10n.injuryAcknowledge, style: AppTextStyles.caption),
+        ),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed:
+                    acknowledged && regions.isNotEmpty ? onSave : null,
+                icon: const Icon(Icons.save_outlined),
+                label: Text(l10n.injuryManualSave),
+              ),
+            ),
+            if (onReset != null) ...[
+              const SizedBox(width: 8),
+              TextButton(
+                onPressed: onReset,
+                child: Text(l10n.injuryManualReset),
+              ),
+            ],
+          ],
+        ),
+      ],
     );
   }
 
@@ -764,6 +1319,8 @@ class _AboutMeScreenState extends State<AboutMeScreen> {
     final l10n = AppLocalizations.of(context)!;
     final units = Units.of(context, listen: false);
     final profile = Provider.of<ProfileService>(context, listen: false);
+    final recommendations =
+        Provider.of<WorkoutRecommendationService>(context, listen: false);
     final selectedGoals = _selectedGoals.entries
         .where((e) => e.value)
         .map((e) => e.key.name)
@@ -784,6 +1341,11 @@ class _AboutMeScreenState extends State<AboutMeScreen> {
     await profile.setTrainingDaysPerWeek(_trainingDaysPerWeek);
     await profile.setSessionDuration(_sessionDuration?.name);
     await profile.setInjuries(_injuryList);
+    await profile.setInjuryData(
+      details: _injuryDetails,
+      assessments: _injuryAssessments,
+    );
+    recommendations.clearTodaysRecommendation();
 
     final age = int.tryParse(_ageController.text.trim());
     await profile.setAge(age);
