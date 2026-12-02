@@ -8,7 +8,10 @@ import 'package:firebase_auth/firebase_auth.dart' as fb_auth;
 import 'package:path_provider/path_provider.dart';
 import '../models/body_measurement.dart';
 import '../models/chart_data.dart';
+import '../models/exercise.dart';
+import '../models/injury_assessment.dart';
 import 'avatar_cache.dart';
+import 'injury_assessment_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class ProfileService extends ChangeNotifier {
@@ -34,6 +37,8 @@ class ProfileService extends ChangeNotifier {
   static const _keyTrainingDays = 'profile_training_days';
   static const _keySessionDuration = 'profile_session_duration';
   static const _keyInjuries = 'profile_injuries';
+  static const _keyInjuryDetails = 'profile_injury_details';
+  static const _keyInjuryAssessments = 'profile_injury_assessments';
   static const _keyCountry = 'profile_country';
   static const _keyCity = 'profile_city';
   static const _keyMeasurements = 'profile_measurements';
@@ -54,6 +59,8 @@ class ProfileService extends ChangeNotifier {
   int? _trainingDaysPerWeek;
   String? _sessionDuration;
   List<String> _injuries = [];
+  final Map<String, String> _injuryDetails = {};
+  final Map<String, InjuryAssessment> _injuryAssessments = {};
   String? _country;
   String? _city;
   final Map<BodyMeasurement, BodyMeasurementEntry> _measurements = {};
@@ -73,6 +80,15 @@ class ProfileService extends ChangeNotifier {
   int? get trainingDaysPerWeek => _trainingDaysPerWeek;
   String? get sessionDuration => _sessionDuration;
   List<String> get injuries => _injuries;
+  Map<String, String> get injuryDetails => Map.unmodifiable(_injuryDetails);
+  Map<String, InjuryAssessment> get injuryAssessments =>
+      Map.unmodifiable(_injuryAssessments);
+
+  Map<MuscleGroup, double> get injuryMuscleCoefficients =>
+      InjuryCoefficients.combine(_injuries.map((i) =>
+          _injuryAssessments[i] ??
+          InjuryAssessmentService.heuristic(
+              injury: i, details: _injuryDetails[i] ?? '')));
   String? get country => _country;
   String? get city => _city;
   Map<BodyMeasurement, BodyMeasurementEntry> get measurements =>
@@ -101,6 +117,30 @@ class ProfileService extends ChangeNotifier {
         : null;
     _sessionDuration = prefs.getString(_keySessionDuration);
     _injuries = prefs.getStringList(_keyInjuries) ?? [];
+    _injuryDetails.clear();
+    _injuryAssessments.clear();
+    try {
+      final rawDetails = prefs.getString(_keyInjuryDetails);
+      if (rawDetails != null) {
+        final map = jsonDecode(rawDetails) as Map<String, dynamic>;
+        for (final e in map.entries) {
+          _injuryDetails[e.key] = e.value.toString();
+        }
+      }
+      final rawAssessments = prefs.getString(_keyInjuryAssessments);
+      if (rawAssessments != null) {
+        final map = jsonDecode(rawAssessments) as Map<String, dynamic>;
+        for (final e in map.entries) {
+          if (e.value is Map<String, dynamic>) {
+            _injuryAssessments[e.key] =
+                InjuryAssessment.fromJson(e.value as Map<String, dynamic>);
+          }
+        }
+      }
+    } catch (_) {
+      _injuryDetails.clear();
+      _injuryAssessments.clear();
+    }
     _country = prefs.getString(_keyCountry);
     _city = prefs.getString(_keyCity);
     try {
@@ -422,10 +462,48 @@ class ProfileService extends ChangeNotifier {
   }
 
   Future<void> setInjuries(List<String> injuries) async {
-    _injuries = injuries;
+    _injuries = List.of(injuries);
+    _injuryDetails.removeWhere((k, _) => !_injuries.contains(k));
+    _injuryAssessments.removeWhere((k, _) => !_injuries.contains(k));
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList(_keyInjuries, injuries);
+    await prefs.setStringList(_keyInjuries, _injuries);
+    await _saveInjuryMeta(prefs);
+  }
+
+  Future<void> setInjuryData({
+    required Map<String, String> details,
+    required Map<String, InjuryAssessment> assessments,
+  }) async {
+    _injuryDetails
+      ..clear()
+      ..addAll({
+        for (final e in details.entries)
+          if (_injuries.contains(e.key) && e.value.trim().isNotEmpty)
+            e.key: e.value.trim(),
+      });
+    _injuryAssessments
+      ..clear()
+      ..addAll({
+        for (final e in assessments.entries)
+          if (_injuries.contains(e.key) &&
+              (e.value.source == InjuryAssessmentSource.manual ||
+                  e.value.details.trim() == (_injuryDetails[e.key] ?? '')))
+            e.key: e.value,
+      });
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await _saveInjuryMeta(prefs);
+  }
+
+  Future<void> _saveInjuryMeta(SharedPreferences prefs) async {
+    await prefs.setString(_keyInjuryDetails, jsonEncode(_injuryDetails));
+    await prefs.setString(
+      _keyInjuryAssessments,
+      jsonEncode({
+        for (final e in _injuryAssessments.entries) e.key: e.value.toJson(),
+      }),
+    );
   }
 
   Future<void> setCountry(String? country) async {
