@@ -7,6 +7,7 @@ import '../models/workout_session.dart';
 import '../models/user.dart';
 import '../models/exercise.dart';
 import '../models/wellness_entry.dart';
+import '../models/injury_assessment.dart';
 import 'profile_service.dart';
 import 'goal_coefficients_service.dart';
 import 'data_manager.dart';
@@ -267,6 +268,7 @@ class ProgressionService {
     int lookbackDays = 30,
     UserProfile? profile,
     WellnessEntry? todayWellness,
+    bool dropContraindicated = false,
   }) async {
     if (profile == null) {
       final ps = ProfileService();
@@ -314,7 +316,22 @@ class ProgressionService {
     final needsDeload = shouldDeload(histories);
     final userAge = prof.age ?? 30;
 
+    final excluded = <String>[];
+
     for (var we in workout.exercises) {
+      final injuryK = InjuryCoefficients.forExercise(
+          we.exercise, prof.injuryMuscleCoefficients);
+
+      if (InjuryCoefficients.isContraindicated(injuryK)) {
+        if (dropContraindicated) {
+          excluded.add(we.exercise.id);
+          continue;
+        }
+        adjustedExercises.add(we);
+        reasons[we.exercise.id] = L10n.current.progInjuryContraindicated;
+        continue;
+      }
+
       final metrics = analyzeExerciseHistory(
         we.exercise.id,
         histories,
@@ -461,8 +478,46 @@ class ProgressionService {
         }
       }
 
+      int? injurySetCap;
+      if (injuryK < 1.0) {
+        final baseWeight =
+            metrics.lastActualWeight > 0 ? metrics.lastActualWeight : we.weight;
+        final baseReps = metrics.lastActualReps > 0
+            ? metrics.lastActualReps.round()
+            : we.targetReps;
+
+        if (newWeight > baseWeight) {
+          newWeight = baseWeight + (newWeight - baseWeight) * injuryK;
+        }
+        if (newReps > baseReps) {
+          newReps = (baseReps + (newReps - baseReps) * injuryK).round();
+        }
+
+        if (newWeight > 0) {
+          final best1RM = analyzeExerciseHistory(
+            we.exercise.id,
+            histories,
+            lookbackDays: 3650,
+            exerciseName: we.exercise.name,
+          ).estimated1RM;
+          if (best1RM > 0) {
+            final cap = calculateWeightForReps(best1RM * injuryK, newReps);
+            if (newWeight > cap) newWeight = cap;
+          }
+        }
+
+        injurySetCap = (trainingParams.targetSets * injuryK).ceil();
+        if (injurySetCap < 1) injurySetCap = 1;
+
+        reason += L10n.current
+            .progInjuryLimited((injuryK * 100).round().toString());
+      }
+
       newWeight = (newWeight * 2).round() / 2.0;
       if (newSets < we.sets) newSets = we.sets;
+      if (injurySetCap != null && newSets > injurySetCap) {
+        newSets = injurySetCap;
+      }
 
       adjustedExercises.add(
         we.copyWith(sets: newSets, targetReps: newReps, weight: newWeight),
@@ -471,11 +526,20 @@ class ProgressionService {
       reasons[we.exercise.id] = reason;
     }
 
+    if (adjustedExercises.isEmpty && excluded.isNotEmpty) {
+      for (final we in workout.exercises) {
+        adjustedExercises.add(we);
+        reasons[we.exercise.id] = L10n.current.progInjuryContraindicated;
+      }
+      excluded.clear();
+    }
+
     final adjusted = workout.copyWith(exercises: adjustedExercises);
     return {
       'workout': adjusted,
       'reasons': reasons,
       'needsDeload': needsDeload,
+      'excludedByInjury': excluded,
     };
   }
 
