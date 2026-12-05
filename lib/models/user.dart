@@ -197,6 +197,7 @@ class UserProfile {
   final TrainingIntensity preferredIntensity;
   final int? age;
   final double? weightKg;
+  final double? heightCm;
   final double? yearsTraining;
   final Gender? gender;
   final int? trainingDaysPerWeek;
@@ -212,6 +213,7 @@ class UserProfile {
     required this.preferredIntensity,
     this.age,
     this.weightKg,
+    this.heightCm,
     this.yearsTraining,
     this.gender,
     this.trainingDaysPerWeek,
@@ -228,6 +230,7 @@ class UserProfile {
       'preferredIntensity': preferredIntensity.name,
       'age': age,
       'weightKg': weightKg,
+      'heightCm': heightCm,
       'yearsTraining': yearsTraining,
       'gender': gender?.name,
       'trainingDaysPerWeek': trainingDaysPerWeek,
@@ -254,6 +257,7 @@ class UserProfile {
       weightKg: json['weightKg'] != null
           ? (json['weightKg'] as num).toDouble()
           : null,
+      heightCm: (json['heightCm'] as num?)?.toDouble(),
       yearsTraining: json['yearsTraining'] != null
           ? (json['yearsTraining'] as num).toDouble()
           : null,
@@ -280,6 +284,7 @@ class UserProfile {
     TrainingIntensity? preferredIntensity,
     int? age,
     double? weightKg,
+    double? heightCm,
     double? yearsTraining,
     Gender? gender,
     int? trainingDaysPerWeek,
@@ -294,6 +299,7 @@ class UserProfile {
       preferredIntensity: preferredIntensity ?? this.preferredIntensity,
       age: age ?? this.age,
       weightKg: weightKg ?? this.weightKg,
+      heightCm: heightCm ?? this.heightCm,
       yearsTraining: yearsTraining ?? this.yearsTraining,
       gender: gender ?? this.gender,
       trainingDaysPerWeek: trainingDaysPerWeek ?? this.trainingDaysPerWeek,
