@@ -19,7 +19,6 @@ class WorkoutRecommendationService extends ChangeNotifier {
   final WellnessService _wellnessService;
   final DataManager _dataManager;
   final ProfileService _profileService;
-  final MuscleRecoveryTracker _recoveryTracker = MuscleRecoveryTracker();
   final MuscleBalanceService _muscleBalanceService = MuscleBalanceService();
 
   WorkoutRecommendation? _todaysRecommendation;
@@ -56,45 +55,7 @@ class WorkoutRecommendationService extends ChangeNotifier {
     final recentWellness = _wellnessService.entries;
 
     await _profileService.load();
-    final goals = _profileService.goals
-        .map((g) => TrainingGoal.values.firstWhere((e) => e.name == g,
-            orElse: () => TrainingGoal.generalFitness))
-        .toList();
-    final experience = _profileService.experienceLevel != null
-        ? ExperienceLevel.values.firstWhere(
-            (e) => e.name == _profileService.experienceLevel,
-            orElse: () => ExperienceLevel.intermediate)
-        : ExperienceLevel.intermediate;
-    final intensity = _profileService.preferredIntensity != null
-        ? TrainingIntensity.values.firstWhere(
-            (e) => e.name == _profileService.preferredIntensity,
-            orElse: () => TrainingIntensity.moderate)
-        : TrainingIntensity.moderate;
-
-    final gender = _profileService.gender != null
-        ? Gender.values.firstWhere((e) => e.name == _profileService.gender,
-            orElse: () => Gender.other)
-        : null;
-    final sessionDuration = _profileService.sessionDuration != null
-        ? SessionDuration.values.firstWhere(
-            (e) => e.name == _profileService.sessionDuration,
-            orElse: () => SessionDuration.sixtyMin)
-        : null;
-
-    final profile = UserProfile(
-      goals: goals,
-      experienceLevel: experience,
-      trainingFocus: _profileService.trainingFocus,
-      preferredIntensity: intensity,
-      age: _profileService.age,
-      weightKg: _profileService.weightKg,
-      yearsTraining: _profileService.yearsTraining,
-      gender: gender,
-      trainingDaysPerWeek: _profileService.trainingDaysPerWeek,
-      sessionDuration: sessionDuration,
-      injuries: _profileService.injuries,
-      injuryMuscleCoefficients: _profileService.injuryMuscleCoefficients,
-    );
+    final profile = _profileService.toUserProfile();
 
     final factors = _analyzeFactors(histories, recentWellness, profile);
 
@@ -104,6 +65,7 @@ class WorkoutRecommendationService extends ChangeNotifier {
       selectedWorkout,
       histories,
       profile: profile,
+      todayWellness: _wellnessService.todayEntry,
       dropContraindicated: true,
     );
 
@@ -162,17 +124,21 @@ class WorkoutRecommendationService extends ChangeNotifier {
   ) {
     final factors = <String, dynamic>{};
 
-    final lastWorkout = histories.isNotEmpty ? histories.last.date : null;
+    final lastWorkout = histories.isEmpty
+        ? null
+        : histories.map((h) => h.date).reduce((a, b) => a.isAfter(b) ? a : b);
     final daysSinceLastWorkout = lastWorkout != null
         ? DateTime.now().difference(lastWorkout).inDays
         : 14;
     factors['daysSinceLastWorkout'] = daysSinceLastWorkout;
 
-    final daysSinceTraining = _recoveryTracker.calculateDaysSinceLastTraining(
+    final currentExercises = _buildCurrentExercisesMap();
+    final tracker = MuscleRecoveryTracker.forProfile(profile);
+    final daysSinceTraining = tracker.calculateDaysSinceLastTraining(
         histories,
-        currentExercises: _buildCurrentExercisesMap());
-    final recoveryPriorities =
-        _recoveryTracker.calculateRecoveryPriority(daysSinceTraining);
+        currentExercises: currentExercises);
+    final recoveryPriorities = tracker.calculateRecoveryPriority(histories,
+        currentExercises: currentExercises);
 
     factors['daysSinceTraining'] = daysSinceTraining;
     factors['recoveryPriorities'] = recoveryPriorities;
@@ -181,8 +147,8 @@ class WorkoutRecommendationService extends ChangeNotifier {
     factors['musclesToRest'] =
         _recoveryTracker.getMusclesToRest(recoveryPriorities);
 
-    if (wellness.isNotEmpty) {
-      final latest = wellness.last;
+    final latest = WellnessService.todayFrom(wellness);
+    if (latest != null) {
       final avgScore = latest.averageScore;
 
       final energy = latest.answers['Energy'] ?? 3;
@@ -361,8 +327,10 @@ class WorkoutRecommendationService extends ChangeNotifier {
       return workouts.first;
     }
 
+    final newestFirst = histories.toList()
+      ..sort((a, b) => b.date.compareTo(a.date));
     final lastWorkoutIds =
-        histories.reversed.take(3).map((h) => h.session.workoutId).toList();
+        newestFirst.take(3).map((h) => h.session.workoutId).toList();
 
     final freshWorkouts =
         workouts.where((w) => !lastWorkoutIds.contains(w.id)).toList();
@@ -393,44 +361,7 @@ class WorkoutRecommendationService extends ChangeNotifier {
     final recentWellness = _wellnessService.entries;
 
     await _profileService.load();
-    final goals = _profileService.goals
-        .map((g) => TrainingGoal.values.firstWhere((e) => e.name == g,
-            orElse: () => TrainingGoal.generalFitness))
-        .toList();
-    final experience = _profileService.experienceLevel != null
-        ? ExperienceLevel.values.firstWhere(
-            (e) => e.name == _profileService.experienceLevel,
-            orElse: () => ExperienceLevel.intermediate)
-        : ExperienceLevel.intermediate;
-    final intensity = _profileService.preferredIntensity != null
-        ? TrainingIntensity.values.firstWhere(
-            (e) => e.name == _profileService.preferredIntensity,
-            orElse: () => TrainingIntensity.moderate)
-        : TrainingIntensity.moderate;
-    final gender = _profileService.gender != null
-        ? Gender.values.firstWhere((e) => e.name == _profileService.gender,
-            orElse: () => Gender.other)
-        : null;
-    final sessionDuration = _profileService.sessionDuration != null
-        ? SessionDuration.values.firstWhere(
-            (e) => e.name == _profileService.sessionDuration,
-            orElse: () => SessionDuration.sixtyMin)
-        : null;
-
-    final profile = UserProfile(
-      goals: goals,
-      experienceLevel: experience,
-      trainingFocus: _profileService.trainingFocus,
-      preferredIntensity: intensity,
-      age: _profileService.age,
-      weightKg: _profileService.weightKg,
-      yearsTraining: _profileService.yearsTraining,
-      gender: gender,
-      trainingDaysPerWeek: _profileService.trainingDaysPerWeek,
-      sessionDuration: sessionDuration,
-      injuries: _profileService.injuries,
-      injuryMuscleCoefficients: _profileService.injuryMuscleCoefficients,
-    );
+    final profile = _profileService.toUserProfile();
 
     final factors = _analyzeFactors(histories, recentWellness, profile);
 
@@ -635,20 +566,24 @@ class WorkoutRecommendationService extends ChangeNotifier {
     return {for (var e in _dataManager.exercises) e.id: e};
   }
 
+  MuscleRecoveryTracker get _recoveryTracker =>
+      MuscleRecoveryTracker.forProfile(_profileService.toUserProfile());
+
   Map<MuscleGroup, String> getMuscleRecoveryStatus() {
+    final tracker = _recoveryTracker;
     final histories = _dataManager.workoutHistory;
-    final daysSinceTraining = _recoveryTracker.calculateDaysSinceLastTraining(
-        histories,
-        currentExercises: _buildCurrentExercisesMap());
-    return _recoveryTracker.getRecoveryRecommendations(daysSinceTraining);
+    final current = _buildCurrentExercisesMap();
+    return tracker.getRecoveryRecommendations(
+      tracker.calculateDaysSinceLastTraining(histories,
+          currentExercises: current),
+      tracker.calculateRecoveryPriority(histories, currentExercises: current),
+    );
   }
 
   Map<MuscleGroup, double> getMuscleRecoveryPriorities() {
-    final histories = _dataManager.workoutHistory;
-    final daysSinceTraining = _recoveryTracker.calculateDaysSinceLastTraining(
-        histories,
+    return _recoveryTracker.calculateRecoveryPriority(
+        _dataManager.workoutHistory,
         currentExercises: _buildCurrentExercisesMap());
-    return _recoveryTracker.calculateRecoveryPriority(daysSinceTraining);
   }
 
   Map<MuscleGroup, int> getDaysSinceLastTraining() {
@@ -669,53 +604,13 @@ class WorkoutRecommendationService extends ChangeNotifier {
 
     final histories = _dataManager.workoutHistory;
     await _profileService.load();
-    final goals = _profileService.goals
-        .map((g) => TrainingGoal.values.firstWhere((e) => e.name == g,
-            orElse: () => TrainingGoal.generalFitness))
-        .toList();
-    final experience = _profileService.experienceLevel != null
-        ? ExperienceLevel.values.firstWhere(
-            (e) => e.name == _profileService.experienceLevel,
-            orElse: () => ExperienceLevel.intermediate)
-        : ExperienceLevel.intermediate;
-    final intensity = _profileService.preferredIntensity != null
-        ? TrainingIntensity.values.firstWhere(
-            (e) => e.name == _profileService.preferredIntensity,
-            orElse: () => TrainingIntensity.moderate)
-        : TrainingIntensity.moderate;
-    final gender2 = _profileService.gender != null
-        ? Gender.values.firstWhere((e) => e.name == _profileService.gender,
-            orElse: () => Gender.other)
-        : null;
-    final sessionDuration2 = _profileService.sessionDuration != null
-        ? SessionDuration.values.firstWhere(
-            (e) => e.name == _profileService.sessionDuration,
-            orElse: () => SessionDuration.sixtyMin)
-        : null;
-    final profile = UserProfile(
-      goals: goals,
-      experienceLevel: experience,
-      trainingFocus: _profileService.trainingFocus,
-      preferredIntensity: intensity,
-      age: _profileService.age,
-      weightKg: _profileService.weightKg,
-      yearsTraining: _profileService.yearsTraining,
-      gender: gender2,
-      trainingDaysPerWeek: _profileService.trainingDaysPerWeek,
-      sessionDuration: sessionDuration2,
-      injuries: _profileService.injuries,
-      injuryMuscleCoefficients: _profileService.injuryMuscleCoefficients,
-    );
-
-    final todayWellness = _wellnessService.entries.isNotEmpty
-        ? _wellnessService.entries.last
-        : null;
+    final profile = _profileService.toUserProfile();
 
     final result = await _progressionService.suggestNextWorkout(
       workout,
       histories,
       profile: profile,
-      todayWellness: todayWellness,
+      todayWellness: _wellnessService.todayEntry,
       dropContraindicated: true,
     );
     return result['workout'] as Workout;
