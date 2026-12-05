@@ -5,7 +5,11 @@ class TrainingParameters {
   final int minReps;
   final int maxReps;
   final int targetSets;
+
+  final int targetRir;
+
   final double weightIncreaseCoefficient;
+
   final double weightDecreaseCoefficient;
   final int restSeconds;
 
@@ -13,10 +17,32 @@ class TrainingParameters {
     required this.minReps,
     required this.maxReps,
     required this.targetSets,
+    required this.targetRir,
     required this.weightIncreaseCoefficient,
     required this.weightDecreaseCoefficient,
     required this.restSeconds,
   });
+
+  TrainingParameters copyWith({
+    int? minReps,
+    int? maxReps,
+    int? targetSets,
+    int? targetRir,
+    double? weightIncreaseCoefficient,
+    double? weightDecreaseCoefficient,
+    int? restSeconds,
+  }) =>
+      TrainingParameters(
+        minReps: minReps ?? this.minReps,
+        maxReps: maxReps ?? this.maxReps,
+        targetSets: targetSets ?? this.targetSets,
+        targetRir: targetRir ?? this.targetRir,
+        weightIncreaseCoefficient:
+            weightIncreaseCoefficient ?? this.weightIncreaseCoefficient,
+        weightDecreaseCoefficient:
+            weightDecreaseCoefficient ?? this.weightDecreaseCoefficient,
+        restSeconds: restSeconds ?? this.restSeconds,
+      );
 }
 
 class WellnessModifiers {
@@ -36,9 +62,10 @@ class GoalCoefficientsService {
     switch (goal) {
       case TrainingGoal.strength:
         return const TrainingParameters(
-          minReps: 1,
-          maxReps: 5,
+          minReps: 3,
+          maxReps: 6,
           targetSets: 5,
+          targetRir: 2,
           weightIncreaseCoefficient: 0.025,
           weightDecreaseCoefficient: 0.10,
           restSeconds: 180,
@@ -49,27 +76,30 @@ class GoalCoefficientsService {
           minReps: 8,
           maxReps: 12,
           targetSets: 4,
-          weightIncreaseCoefficient: 0.05,
-          weightDecreaseCoefficient: 0.10,
+          targetRir: 2,
+          weightIncreaseCoefficient: 0.025,
+          weightDecreaseCoefficient: 0.075,
           restSeconds: 90,
         );
 
       case TrainingGoal.endurance:
         return const TrainingParameters(
           minReps: 15,
-          maxReps: 25,
+          maxReps: 20,
           targetSets: 3,
-          weightIncreaseCoefficient: 0.05,
+          targetRir: 3,
+          weightIncreaseCoefficient: 0.015,
           weightDecreaseCoefficient: 0.075,
           restSeconds: 60,
         );
 
       case TrainingGoal.fatLoss:
         return const TrainingParameters(
-          minReps: 12,
-          maxReps: 20,
+          minReps: 10,
+          maxReps: 15,
           targetSets: 3,
-          weightIncreaseCoefficient: 0.05,
+          targetRir: 2,
+          weightIncreaseCoefficient: 0.015,
           weightDecreaseCoefficient: 0.075,
           restSeconds: 45,
         );
@@ -79,48 +109,33 @@ class GoalCoefficientsService {
           minReps: 8,
           maxReps: 15,
           targetSets: 3,
-          weightIncreaseCoefficient: 0.05,
+          targetRir: 3,
+          weightIncreaseCoefficient: 0.02,
           weightDecreaseCoefficient: 0.075,
           restSeconds: 75,
         );
     }
   }
 
-  TrainingParameters getAverageParameters(List<TrainingGoal> goals) {
+  TrainingParameters getCombinedParameters(List<TrainingGoal> goals) {
     if (goals.isEmpty) {
       return getParametersForGoal(TrainingGoal.generalFitness);
     }
 
-    if (goals.length == 1) {
-      return getParametersForGoal(goals.first);
-    }
+    final primary = getParametersForGoal(goals.first);
+    if (goals.length == 1) return primary;
 
-    int totalMinReps = 0;
-    int totalMaxReps = 0;
-    int totalSets = 0;
-    double totalIncrease = 0.0;
-    double totalDecrease = 0.0;
-    int totalRest = 0;
+    final others = goals.skip(1).map(getParametersForGoal).toList();
+    final avgRest =
+        others.map((p) => p.restSeconds).reduce((a, b) => a + b) /
+            others.length;
+    final avgSets =
+        others.map((p) => p.targetSets).reduce((a, b) => a + b) /
+            others.length;
 
-    for (var goal in goals) {
-      final params = getParametersForGoal(goal);
-      totalMinReps += params.minReps;
-      totalMaxReps += params.maxReps;
-      totalSets += params.targetSets;
-      totalIncrease += params.weightIncreaseCoefficient;
-      totalDecrease += params.weightDecreaseCoefficient;
-      totalRest += params.restSeconds;
-    }
-
-    final count = goals.length;
-
-    return TrainingParameters(
-      minReps: (totalMinReps / count).round(),
-      maxReps: (totalMaxReps / count).round(),
-      targetSets: (totalSets / count).round().clamp(3, 5),
-      weightIncreaseCoefficient: totalIncrease / count,
-      weightDecreaseCoefficient: totalDecrease / count,
-      restSeconds: (totalRest / count).round(),
+    return primary.copyWith(
+      restSeconds: (primary.restSeconds * 0.7 + avgRest * 0.3).round(),
+      targetSets: (primary.targetSets * 0.7 + avgSets * 0.3).round(),
     );
   }
 
@@ -130,12 +145,9 @@ class GoalCoefficientsService {
   ) {
     switch (experience) {
       case ExperienceLevel.beginner:
-        return TrainingParameters(
-          minReps: params.minReps,
-          maxReps: params.maxReps,
+        return params.copyWith(
           targetSets: (params.targetSets * 0.75).round().clamp(2, 5),
-          weightIncreaseCoefficient: params.weightIncreaseCoefficient * 1.5,
-          weightDecreaseCoefficient: params.weightDecreaseCoefficient,
+          weightIncreaseCoefficient: params.weightIncreaseCoefficient * 2.0,
           restSeconds: (params.restSeconds * 1.2).round(),
         );
 
@@ -143,15 +155,80 @@ class GoalCoefficientsService {
         return params;
 
       case ExperienceLevel.advanced:
-        return TrainingParameters(
-          minReps: params.minReps,
-          maxReps: params.maxReps,
+        return params.copyWith(
           targetSets: (params.targetSets * 1.2).round().clamp(3, 6),
           weightIncreaseCoefficient: params.weightIncreaseCoefficient * 0.6,
           weightDecreaseCoefficient: params.weightDecreaseCoefficient * 0.8,
-          restSeconds: params.restSeconds,
         );
     }
+  }
+
+  TrainingParameters applyIntensityModifiers(
+    TrainingParameters params,
+    TrainingIntensity intensity,
+  ) {
+    switch (intensity) {
+      case TrainingIntensity.light:
+        return params.copyWith(
+          targetSets: (params.targetSets * 0.8).round().clamp(2, 5),
+          targetRir: (params.targetRir + 1).clamp(0, 4),
+          weightIncreaseCoefficient: params.weightIncreaseCoefficient * 0.7,
+          weightDecreaseCoefficient: params.weightDecreaseCoefficient * 0.8,
+          restSeconds: (params.restSeconds * 1.2).round(),
+        );
+
+      case TrainingIntensity.moderate:
+        return params;
+
+      case TrainingIntensity.intense:
+        return params.copyWith(
+          targetSets: (params.targetSets * 1.2).round().clamp(3, 6),
+          targetRir: (params.targetRir - 1).clamp(0, 4),
+          weightIncreaseCoefficient: params.weightIncreaseCoefficient * 1.3,
+          weightDecreaseCoefficient: params.weightDecreaseCoefficient * 1.2,
+          restSeconds: (params.restSeconds * 1.1).round(),
+        );
+    }
+  }
+
+  TrainingParameters applyYearsModifiers(
+      TrainingParameters params, double years) {
+    if (years < 1) {
+      return applyExperienceModifiers(params, ExperienceLevel.beginner);
+    }
+    if (years < 3) return params;
+    if (years < 5) {
+      return params.copyWith(
+        weightIncreaseCoefficient: params.weightIncreaseCoefficient * 0.6,
+        weightDecreaseCoefficient: params.weightDecreaseCoefficient * 0.8,
+      );
+    }
+    return params.copyWith(
+      targetSets: (params.targetSets * 1.2).round().clamp(3, 6),
+      weightIncreaseCoefficient: params.weightIncreaseCoefficient * 0.4,
+      weightDecreaseCoefficient: params.weightDecreaseCoefficient * 0.8,
+    );
+  }
+
+  TrainingParameters calculateFinalParameters({
+    required UserProfile profile,
+    WellnessEntry? wellness,
+  }) {
+    var params = getCombinedParameters(profile.goals);
+    final years = profile.yearsTraining;
+    params = years != null
+        ? applyYearsModifiers(params, years)
+        : applyExperienceModifiers(params, profile.experienceLevel);
+    params = applyIntensityModifiers(params, profile.preferredIntensity);
+    return params;
+  }
+
+  static TrainingParameters forIsolation(TrainingParameters params) {
+    if (params.minReps >= 6) return params;
+    return params.copyWith(
+      minReps: 6,
+      maxReps: params.maxReps < 10 ? 10 : params.maxReps,
+    );
   }
 
   WellnessModifiers calculateWellnessModifiers(WellnessEntry? wellness) {
@@ -197,98 +274,5 @@ class GoalCoefficientsService {
       volumeMultiplier: volumeMult.clamp(0.7, 1.1),
       recoveryMultiplier: recoveryMult.clamp(0.8, 1.3),
     );
-  }
-
-  TrainingParameters applyIntensityModifiers(
-    TrainingParameters params,
-    TrainingIntensity intensity,
-  ) {
-    switch (intensity) {
-      case TrainingIntensity.light:
-        return TrainingParameters(
-          minReps: params.minReps,
-          maxReps: params.maxReps,
-          targetSets: (params.targetSets * 0.8).round().clamp(2, 5),
-          weightIncreaseCoefficient: params.weightIncreaseCoefficient * 0.7,
-          weightDecreaseCoefficient: params.weightDecreaseCoefficient * 0.8,
-          restSeconds: (params.restSeconds * 1.2).round(),
-        );
-
-      case TrainingIntensity.moderate:
-        return params;
-
-      case TrainingIntensity.intense:
-        return TrainingParameters(
-          minReps: params.minReps,
-          maxReps: params.maxReps,
-          targetSets: (params.targetSets * 1.2).round().clamp(3, 6),
-          weightIncreaseCoefficient: params.weightIncreaseCoefficient * 1.3,
-          weightDecreaseCoefficient: params.weightDecreaseCoefficient * 1.2,
-          restSeconds: (params.restSeconds * 1.1).round(),
-        );
-    }
-  }
-
-  TrainingParameters calculateFinalParameters({
-    required UserProfile profile,
-    WellnessEntry? wellness,
-  }) {
-    var params = getAverageParameters(profile.goals);
-
-    params = applyExperienceModifiers(params, profile.experienceLevel);
-    params = applyIntensityModifiers(params, profile.preferredIntensity);
-
-    return params;
-  }
-
-  int calculateTargetReps({
-    required TrainingParameters params,
-    required WellnessModifiers wellnessModifiers,
-    int? previousReps,
-  }) {
-    int targetReps = (previousReps != null && previousReps > 0)
-        ? previousReps
-        : ((params.minReps + params.maxReps) / 2).round();
-
-    targetReps = (targetReps * wellnessModifiers.volumeMultiplier).round();
-
-    return targetReps.clamp(params.minReps, params.maxReps);
-  }
-
-  int calculateTargetSets({
-    required TrainingParameters params,
-    required WellnessModifiers wellnessModifiers,
-  }) {
-    int targetSets = params.targetSets;
-
-    targetSets = (targetSets * wellnessModifiers.volumeMultiplier).round();
-
-    return targetSets.clamp(2, 6);
-  }
-
-  double calculateNextWeight({
-    required double currentWeight,
-    required double completionRate,
-    required TrainingParameters params,
-    required WellnessModifiers wellnessModifiers,
-    bool wasHard = false,
-  }) {
-    final wellness = wellnessModifiers.weightMultiplier;
-
-    if (completionRate >= 0.95 && !wasHard) {
-      final increment =
-          currentWeight * params.weightIncreaseCoefficient * wellness;
-      return ((currentWeight + increment) * 2).round() / 2.0;
-    } else if (completionRate >= 0.85 && completionRate < 0.95) {
-      final increment =
-          currentWeight * (params.weightIncreaseCoefficient / 2) * wellness;
-      return ((currentWeight + increment) * 2).round() / 2.0;
-    } else if (completionRate < 0.75 || wasHard) {
-      return (currentWeight * (1.0 - params.weightDecreaseCoefficient) * 2)
-              .round() /
-          2.0;
-    }
-
-    return (currentWeight * 2).round() / 2.0;
   }
 }
