@@ -10,6 +10,7 @@ import '../models/body_measurement.dart';
 import '../models/chart_data.dart';
 import '../models/exercise.dart';
 import '../models/injury_assessment.dart';
+import '../models/user.dart';
 import 'avatar_cache.dart';
 import 'injury_assessment_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -89,6 +90,37 @@ class ProfileService extends ChangeNotifier {
           _injuryAssessments[i] ??
           InjuryAssessmentService.heuristic(
               injury: i, details: _injuryDetails[i] ?? '')));
+  UserProfile toUserProfile() {
+    T pick<T extends Enum>(List<T> values, String? name, T fallback) =>
+        values.firstWhere((e) => e.name == name, orElse: () => fallback);
+
+    return UserProfile(
+      goals: _goals
+          .map((g) =>
+              pick(TrainingGoal.values, g, TrainingGoal.generalFitness))
+          .toList(),
+      experienceLevel: pick(ExperienceLevel.values, _experienceLevel,
+          ExperienceLevel.intermediate),
+      trainingFocus: _trainingFocus,
+      preferredIntensity: pick(TrainingIntensity.values, _preferredIntensity,
+          TrainingIntensity.moderate),
+      age: _age,
+      weightKg: _weightKg,
+      heightCm: _heightCm,
+      yearsTraining: _yearsTraining,
+      gender: _gender == null
+          ? null
+          : pick(Gender.values, _gender, Gender.other),
+      trainingDaysPerWeek: _trainingDaysPerWeek,
+      sessionDuration: _sessionDuration == null
+          ? null
+          : pick(SessionDuration.values, _sessionDuration,
+              SessionDuration.sixtyMin),
+      injuries: _injuries,
+      injuryMuscleCoefficients: injuryMuscleCoefficients,
+    );
+  }
+
   String? get country => _country;
   String? get city => _city;
   Map<BodyMeasurement, BodyMeasurementEntry> get measurements =>
