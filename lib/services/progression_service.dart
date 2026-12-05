@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import '../l10n/l10n.dart';
 import '../utils/units.dart';
@@ -11,7 +13,9 @@ import '../models/injury_assessment.dart';
 import 'profile_service.dart';
 import 'goal_coefficients_service.dart';
 import 'data_manager.dart';
-import 'wellness_service.dart';
+import 'muscle_recovery_tracker.dart';
+import 'exercise_progress_state.dart';
+import 'profile_coefficients.dart';
 
 class ProgressMetrics {
   final double completionRate;
@@ -86,60 +90,72 @@ class ProgressionService {
     return den == 0.0 ? 0.0 : num / den;
   }
 
-  bool shouldDeload(
-    List<WorkoutHistory> recentHistories, {
-    int checkLastWorkouts = 6,
-  }) {
-    if (recentHistories.length < checkLastWorkouts) return false;
+  bool shouldDeload(List<WorkoutHistory> histories, {DateTime? now}) =>
+      musclesNeedingDeload(histories, now: now).isNotEmpty;
 
-    int hardWorkouts = 0;
-    int totalExercises = 0;
+  static const int _deloadWindowDays = 28;
 
-    for (var i = 0; i < checkLastWorkouts && i < recentHistories.length; i++) {
-      final session = recentHistories[i].session;
-      for (var er in session.exerciseResults) {
-        totalExercises++;
-        if (er.perceivedDifficulty == ExerciseDifficulty.hard) {
-          hardWorkouts++;
+  Set<MuscleGroup> musclesNeedingDeload(List<WorkoutHistory> histories,
+      {DateTime? now}) {
+    final at = now ?? DateTime.now();
+    final from = at.subtract(const Duration(days: _deloadWindowDays));
+    final recent = histories.where((h) => !h.date.isBefore(from)).toList()
+      ..sort((a, b) => b.date.compareTo(a.date));
+
+    final efforts = <MuscleGroup, List<ExerciseDifficulty?>>{};
+    final exercises = <MuscleGroup, Map<String, Exercise>>{};
+    for (final h in recent) {
+      for (final er in h.session.exerciseResults) {
+        for (final tag in er.exercise.muscleGroups) {
+          if (tag.intensity != MuscleGroupIntensity.primary) continue;
+          efforts.putIfAbsent(tag.group, () => []).add(er.perceivedDifficulty);
+          exercises.putIfAbsent(tag.group, () => {})[er.exercise.id] =
+              er.exercise;
         }
       }
     }
 
-    if (totalExercises > 0 && (hardWorkouts / totalExercises) > 0.6) {
-      return true;
-    }
+    final result = <MuscleGroup>{};
+    for (final group in efforts.keys) {
+      final last = efforts[group]!.take(6).toList();
+      final hard = last.where((e) => e == ExerciseDifficulty.hard).length;
+      if (last.length >= 4 && hard / last.length > 0.6) {
+        result.add(group);
+        continue;
+      }
 
-    return false;
+      final states = exercises[group]!
+          .values
+          .map((e) => ExerciseProgressState.fromHistory(e, histories,
+              lookbackDays: _deloadWindowDays, now: at))
+          .where((s) => s.sessions.where((x) => x.e1RM > 0).length >= 3)
+          .toList();
+      if (states.isNotEmpty &&
+          states.where((s) => s.isRegressing).length / states.length >= 0.5) {
+        result.add(group);
+      }
+    }
+    return result;
   }
 
-  double getRecoveryModifier(int daysSinceLastWorkout, int userAge,
-      {String? gender}) {
-    const optimalRecoveryDays = 2.5;
+  bool exerciseNeedsDeload(Exercise exercise, ExerciseProgressState state,
+      Set<MuscleGroup> deloadMuscles) {
+    final primary = exercise.muscleGroups
+        .where((t) => t.intensity == MuscleGroupIntensity.primary)
+        .map((t) => t.group);
+    if (primary.isNotEmpty) return primary.any(deloadMuscles.contains);
 
-    double ageModifier = 1.0;
-    if (userAge > 60) {
-      ageModifier = 1.6;
-    } else if (userAge > 50) {
-      ageModifier = 1.4;
-    } else if (userAge > 40) {
-      ageModifier = 1.2;
-    }
+    final last = state.sessions.reversed.take(4).toList();
+    final hard =
+        last.where((s) => s.effort == ExerciseDifficulty.hard).length;
+    return state.isRegressing || (last.length >= 4 && hard >= 3);
+  }
 
-    final genderModifier = gender == 'female' ? 0.95 : 1.0;
-
-    final optimalWithAge = optimalRecoveryDays * ageModifier * genderModifier;
-
-    if (daysSinceLastWorkout < optimalWithAge) {
-      return 0.90 + (daysSinceLastWorkout / optimalWithAge) * 0.10;
-    } else if (daysSinceLastWorkout <= optimalWithAge * 1.6) {
-      return 1.0;
-    } else if (daysSinceLastWorkout > optimalWithAge * 2.5) {
-      final daysOver = daysSinceLastWorkout - (optimalWithAge * 2.5);
-      final reduction = (daysOver / 7.0) * 0.05;
-      return (1.0 - reduction).clamp(0.80, 1.0);
-    }
-
-    return 1.0;
+  double detrainingModifier(int daysSinceLastSession) {
+    const freeDays = 14;
+    if (daysSinceLastSession <= freeDays) return 1.0;
+    final weeksOver = (daysSinceLastSession - freeDays) / 7.0;
+    return (1.0 - weeksOver * 0.05).clamp(0.80, 1.0);
   }
 
   ProgressMetrics analyzeExerciseHistory(
@@ -262,63 +278,48 @@ class ProgressionService {
     );
   }
 
+  static const double _deloadWeightFactor = 0.90;
+  static const double _deloadVolumeFactor = 0.60;
+
+  static double _roundWeight(double w) => (w * 2).round() / 2.0;
+
   Future<Map<String, dynamic>> suggestNextWorkout(
     Workout workout,
     List<WorkoutHistory> histories, {
-    int lookbackDays = 30,
     UserProfile? profile,
     WellnessEntry? todayWellness,
     bool dropContraindicated = false,
+    bool applyDailyAdjustments = true,
+    DateTime? now,
   }) async {
     if (profile == null) {
       final ps = ProfileService();
       await ps.load();
-      final goals = ps.goals
-          .map((g) => TrainingGoal.values.firstWhere((e) => e.name == g,
-              orElse: () => TrainingGoal.generalFitness))
-          .toList();
-      final experience = ps.experienceLevel != null
-          ? ExperienceLevel.values.firstWhere(
-              (e) => e.name == ps.experienceLevel,
-              orElse: () => ExperienceLevel.intermediate)
-          : ExperienceLevel.intermediate;
-      final focus = ps.trainingFocus;
-      final intensity = ps.preferredIntensity != null
-          ? TrainingIntensity.values.firstWhere(
-              (e) => e.name == ps.preferredIntensity,
-              orElse: () => TrainingIntensity.moderate)
-          : TrainingIntensity.moderate;
-
-      profile = UserProfile(
-        goals: goals,
-        experienceLevel: experience,
-        trainingFocus: focus,
-        preferredIntensity: intensity,
-        age: ps.age,
-        weightKg: ps.weightKg,
-        yearsTraining: ps.yearsTraining,
-      );
+      profile = ps.toUserProfile();
     }
-
     final prof = profile;
+    final at = now ?? DateTime.now();
 
-    final trainingParams = _goalService.calculateFinalParameters(
-      profile: prof,
-      wellness: todayWellness,
-    );
+    final goalParams = _goalService.calculateFinalParameters(profile: prof);
+    final coef = ProfileCoefficients.from(prof, histories: histories, now: at);
 
     final wellnessModifiers =
         _goalService.calculateWellnessModifiers(todayWellness);
+    final muscleRecovery = applyDailyAdjustments
+        ? MuscleRecoveryTracker.forProfile(prof)
+            .calculateRecovery(histories, now: at)
+        : const <MuscleGroup, double>{};
+    final deloadMuscles = applyDailyAdjustments
+        ? musclesNeedingDeload(histories, now: at)
+        : const <MuscleGroup>{};
 
-    final adjustedExercises = <WorkoutExercise>[];
+    final planExercises = <WorkoutExercise>[];
+    final todayExercises = <WorkoutExercise>[];
     final reasons = <String, String>{};
-
-    final needsDeload = shouldDeload(histories);
-    final userAge = prof.age ?? 30;
-
     final excluded = <String>[];
+    var anyDeload = false;
 
-    for (var we in workout.exercises) {
+    for (final we in workout.exercises) {
       final injuryK = InjuryCoefficients.forExercise(
           we.exercise, prof.injuryMuscleCoefficients);
 
@@ -327,262 +328,362 @@ class ProgressionService {
           excluded.add(we.exercise.id);
           continue;
         }
-        adjustedExercises.add(we);
+        planExercises.add(we);
+        todayExercises.add(we);
         reasons[we.exercise.id] = L10n.current.progInjuryContraindicated;
         continue;
       }
 
-      final metrics = analyzeExerciseHistory(
-        we.exercise.id,
-        histories,
-        lookbackDays: lookbackDays,
-        exerciseName: we.exercise.name,
-      );
+      final state =
+          ExerciseProgressState.fromHistory(we.exercise, histories, now: at);
 
-      double newWeight = we.weight;
-      int newReps = we.targetReps;
-      int newSets = we.sets;
-      String reason = L10n.current.progNoHistory;
+      final params = coef.apply(
+          _isIsolation(we.exercise)
+              ? GoalCoefficientsService.forIsolation(goalParams)
+              : goalParams,
+          we.exercise);
 
-      if (metrics.sessionsCount == 0) {
-        final suggestedReps = _goalService.calculateTargetReps(
-          params: trainingParams,
-          wellnessModifiers: wellnessModifiers,
-        );
-        final suggestedSets = _goalService.calculateTargetSets(
-          params: trainingParams,
-          wellnessModifiers: wellnessModifiers,
-        );
-        newReps = suggestedReps > we.targetReps ? suggestedReps : we.targetReps;
-        newSets = suggestedSets > we.sets ? suggestedSets : we.sets;
-        reason = L10n.current.progNewExercise;
-      } else {
-        final c = metrics.completionRate;
-        final wasHard =
-            metrics.lastPerceivedDifficulty == ExerciseDifficulty.hard;
-
-        final recoveryModifier = getRecoveryModifier(
-          metrics.daysSinceLastSession,
-          userAge,
-          gender: prof.gender?.name,
-        );
-
-        if (needsDeload) {
-          final deloadBase =
-              metrics.lastActualWeight > 0 ? metrics.lastActualWeight : we.weight;
-          newWeight = deloadBase * 0.90;
-          newReps =
-              metrics.lastActualReps > 0 ? metrics.lastActualReps.round() : we.targetReps;
-          newSets = we.sets;
-          reason = L10n.current.progDeload;
-        } else if (we.weight <= 0.0) {
-          final lastReps = metrics.lastActualReps > 0
-              ? metrics.lastActualReps.round()
-              : we.targetReps;
-          final repsSlope = metrics.performanceTrend.clamp(-2.0, 3.0);
-
-          if (c >= 0.95 && !wasHard) {
-            final increment = repsSlope >= 1.0
-                ? repsSlope
-                : 1.0; 
-            newReps = (lastReps + increment * wellnessModifiers.volumeMultiplier)
-                .round()
-                .clamp(1, 200);
-            reason = L10n.current.progExcellentReps(increment.toStringAsFixed(0));
-          } else if (c >= 0.85 && metrics.performanceTrend > 0) {
-            newSets = (we.sets + 1).clamp(1, 10);
-            newReps = lastReps;
-            reason = L10n.current.progAddingSet;
-          } else if (c < 0.70 || wasHard) {
-            newReps = lastReps;
-            reason = L10n.current.progMaintainReps;
-          } else {
-            newReps = lastReps;
-            reason = L10n.current.progBodyweightMaintain;
-          }
-        } else {
-          final lastWeight =
-              metrics.lastActualWeight > 0 ? metrics.lastActualWeight : we.weight;
-          final lastReps = metrics.lastActualReps > 0
-              ? metrics.lastActualReps.round()
-              : we.targetReps;
-
-          double weightIncrement;
-          int repsChange;
-
-          final hasMeaningfulTrend = metrics.sessionsCount >= 3 &&
-              metrics.weightTrend.abs() > 0.3;
-
-          if (hasMeaningfulTrend) {
-            final maxGainPerSession = (lastWeight * 0.10).clamp(0.5, 5.0);
-            weightIncrement =
-                metrics.weightTrend.clamp(-2.5, maxGainPerSession);
-            repsChange = metrics.performanceTrend.clamp(-3.0, 3.0).round();
-          } else {
-            if (c >= 0.95 && !wasHard) {
-              weightIncrement =
-                  lastWeight * trainingParams.weightIncreaseCoefficient;
-            } else if (c >= 0.85) {
-              weightIncrement =
-                  lastWeight * trainingParams.weightIncreaseCoefficient / 2;
-            } else if (c < 0.75 || wasHard) {
-              weightIncrement =
-                  -lastWeight * trainingParams.weightDecreaseCoefficient;
-            } else {
-              weightIncrement = 0.0;
-            }
-            repsChange = 0;
-          }
-
-          if (weightIncrement > 0) {
-            final focusMultiplier = _getTrainingFocusMultiplier(we, prof);
-            weightIncrement *= focusMultiplier;
-          }
-
-          weightIncrement *=
-              wellnessModifiers.weightMultiplier * recoveryModifier;
-
-          newWeight = lastWeight + weightIncrement;
-          if (newWeight < lastWeight) newWeight = lastWeight;
-
-          newReps = (lastReps + repsChange * wellnessModifiers.volumeMultiplier)
-              .round()
-              .clamp(1, 200);
-
-          int baseSets = we.sets;
-          if (c >= 0.95 && !wasHard && baseSets < trainingParams.targetSets) {
-            baseSets += 1;
-          }
-          newSets = (baseSets * wellnessModifiers.volumeMultiplier)
-              .round()
-              .clamp(we.sets, 10);
-
-          if (needsDeload) {
-            reason = L10n.current.progDeload;
-          } else if (wellnessModifiers.weightMultiplier < 0.9) {
-            reason = L10n.current.progWellnessReduced;
-          } else if (recoveryModifier < 0.95) {
-            reason = L10n.current.progLimitedRecovery;
-          } else if (weightIncrement > 0.25) {
-            reason =
-                L10n.current.progTrendingUp(Units.current.weightDelta(weightIncrement));
-          } else if (weightIncrement < -0.25) {
-            reason = L10n.current.progLoadReduced;
-          } else {
-            reason = L10n.current.progStable;
-          }
-
-          if (wellnessModifiers.weightMultiplier < 0.9) {
-            reason += L10n.current.progWellnessConsidered;
-          }
-        }
-      }
-
-      int? injurySetCap;
+      var plan = _planExercise(we, state, params, coef, at);
+      String injuryNote = '';
       if (injuryK < 1.0) {
-        final baseWeight =
-            metrics.lastActualWeight > 0 ? metrics.lastActualWeight : we.weight;
-        final baseReps = metrics.lastActualReps > 0
-            ? metrics.lastActualReps.round()
-            : we.targetReps;
-
-        if (newWeight > baseWeight) {
-          newWeight = baseWeight + (newWeight - baseWeight) * injuryK;
-        }
-        if (newReps > baseReps) {
-          newReps = (baseReps + (newReps - baseReps) * injuryK).round();
-        }
-
-        if (newWeight > 0) {
-          final best1RM = analyzeExerciseHistory(
-            we.exercise.id,
-            histories,
-            lookbackDays: 3650,
-            exerciseName: we.exercise.name,
-          ).estimated1RM;
-          if (best1RM > 0) {
-            final cap = calculateWeightForReps(best1RM * injuryK, newReps);
-            if (newWeight > cap) newWeight = cap;
-          }
-        }
-
-        injurySetCap = (trainingParams.targetSets * injuryK).ceil();
-        if (injurySetCap < 1) injurySetCap = 1;
-
-        reason += L10n.current
+        plan = _applyInjuryLimit(
+            plan, we, state, histories, params, injuryK, at);
+        injuryNote = L10n.current
             .progInjuryLimited((injuryK * 100).round().toString());
       }
 
-      newWeight = (newWeight * 2).round() / 2.0;
-      if (newSets < we.sets) newSets = we.sets;
-      if (injurySetCap != null && newSets > injurySetCap) {
-        newSets = injurySetCap;
+      final planned = we.copyWith(
+        sets: plan.sets,
+        targetReps: plan.reps,
+        weight: _roundWeight(plan.weight),
+      );
+      planExercises.add(planned);
+
+      if (!applyDailyAdjustments) {
+        todayExercises.add(planned);
+        reasons[we.exercise.id] = plan.reason + injuryNote;
+        continue;
       }
 
-      adjustedExercises.add(
-        we.copyWith(sets: newSets, targetReps: newReps, weight: newWeight),
-      );
+      final deload =
+          state.hasHistory && exerciseNeedsDeload(we.exercise, state, deloadMuscles);
+      anyDeload |= deload;
 
-      reasons[we.exercise.id] = reason;
+      final today = _applyDailyAdjustments(
+        plan,
+        state,
+        wellness: wellnessModifiers,
+        deload: deload,
+        muscleRecoveryFactor: MuscleRecoveryTracker.exerciseRecoveryFactor(
+            we.exercise, muscleRecovery),
+      );
+      todayExercises.add(we.copyWith(
+        sets: today.sets,
+        targetReps: today.reps,
+        weight: _roundWeight(today.weight),
+      ));
+      reasons[we.exercise.id] = today.reason + injuryNote;
     }
 
-    if (adjustedExercises.isEmpty && excluded.isNotEmpty) {
+    if (todayExercises.isEmpty && excluded.isNotEmpty) {
       for (final we in workout.exercises) {
-        adjustedExercises.add(we);
+        planExercises.add(we);
+        todayExercises.add(we);
         reasons[we.exercise.id] = L10n.current.progInjuryContraindicated;
       }
       excluded.clear();
     }
 
-    final adjusted = workout.copyWith(exercises: adjustedExercises);
+    final capped =
+        coef.capSessionSets([for (final e in planExercises) e.sets]);
+    for (var i = 0; i < planExercises.length; i++) {
+      if (capped[i] >= planExercises[i].sets) continue;
+      planExercises[i] = planExercises[i].copyWith(sets: capped[i]);
+      todayExercises[i] = todayExercises[i].copyWith(
+          sets: math.min(todayExercises[i].sets, capped[i]));
+      final id = planExercises[i].exercise.id;
+      reasons[id] = (reasons[id] ?? '') + L10n.current.progDurationCap;
+    }
+
     return {
-      'workout': adjusted,
+      'workout': workout.copyWith(exercises: todayExercises),
+      'plan': workout.copyWith(exercises: planExercises),
       'reasons': reasons,
-      'needsDeload': needsDeload,
+      'needsDeload': anyDeload,
       'excludedByInjury': excluded,
     };
   }
 
-  double _getTrainingFocusMultiplier(WorkoutExercise we, UserProfile prof) {
-    if (prof.trainingFocus.isEmpty) return 1.0;
+  static bool _isIsolation(Exercise e) =>
+      e.muscleGroups
+          .where((t) => t.intensity != MuscleGroupIntensity.stabilizer)
+          .length ==
+      1;
 
-    final focusSet = prof.trainingFocus.map((s) => s.toLowerCase()).toSet();
+  static bool _isLowerBody(Exercise e) => e.muscleGroups.any((t) =>
+      t.intensity == MuscleGroupIntensity.primary &&
+      (t.group == MuscleGroup.legs || t.group == MuscleGroup.glutes));
 
-    final expandedFocus = <String>{};
-    for (final f in focusSet) {
-      switch (f) {
-        case 'arms':
-        case 'руки':
-          expandedFocus.addAll(['biceps', 'triceps', 'forearms', 'wrists']);
-          break;
-        case 'upper body':
-        case 'верх тела':
-          expandedFocus
-              .addAll(['chest', 'back', 'shoulders', 'biceps', 'triceps']);
-          break;
-        case 'legs':
-        case 'ноги':
-          expandedFocus.addAll(['legs', 'glutes', 'calves']);
-          break;
-        default:
-          expandedFocus.add(f);
+  static int _nextSets(int current, int target, {required bool newCycle}) {
+    if (newCycle && current < target) return current + 1;
+    if (current > target + 1) return current - 1;
+    return current;
+  }
+
+  double _weightStep(double weight, TrainingParameters params, Exercise e,
+      ProfileCoefficients coef, ExerciseDifficulty? effort) {
+    final minStep = coef.minStep(e, lowerBody: _isLowerBody(e));
+    var step = math.max(minStep, weight * params.weightIncreaseCoefficient);
+    if (effort == ExerciseDifficulty.easy) step *= 1.5;
+    return math.max(minStep, _roundWeight(step));
+  }
+
+  _Prescription _planExercise(
+    WorkoutExercise we,
+    ExerciseProgressState state,
+    TrainingParameters params,
+    ProfileCoefficients coef,
+    DateTime now,
+  ) {
+    if (we.exercise.exerciseType == ExerciseType.cardio) {
+      return (
+        weight: we.weight,
+        reps: we.targetReps,
+        sets: we.sets,
+        reason: L10n.current.progCardioKept,
+      );
+    }
+
+    final lo = params.minReps;
+    final hi = params.maxReps;
+    final rir = params.targetRir;
+
+    final isBodyweight =
+        we.weight <= 0 && (!state.hasHistory || state.last.weight <= 0);
+
+    if (!state.hasHistory) {
+      if (isBodyweight) {
+        return (
+          weight: 0.0,
+          reps: we.targetReps,
+          sets: params.targetSets,
+          reason: L10n.current.progNewExercise,
+        );
+      }
+      final reps = we.targetReps.clamp(lo, hi);
+      final weight = reps == we.targetReps
+          ? we.weight
+          : ExerciseProgressState.weightForReps(
+              ExerciseProgressState.estimate1RM(we.weight, we.targetReps, rir),
+              reps,
+              rir);
+      return (
+        weight: weight,
+        reps: reps,
+        sets: params.targetSets,
+        reason: L10n.current.progNewExercise,
+      );
+    }
+
+    final last = state.last;
+    final detraining = detrainingModifier(state.daysSinceLast(now));
+
+    if (isBodyweight) {
+      return _planBodyweight(we, last, params, detraining);
+    }
+
+    final w = last.weight;
+    final prevTarget = last.targetReps;
+
+    if (prevTarget < lo || prevTarget > hi) {
+      final reps = prevTarget.clamp(lo, hi);
+      return (
+        weight: ExerciseProgressState.weightForReps(state.e1RM, reps, rir) *
+            detraining,
+        reps: reps,
+        sets: _nextSets(we.sets, params.targetSets, newCycle: false),
+        reason: L10n.current.progGoalRange(lo, hi),
+      );
+    }
+
+    if (detraining < 1.0) {
+      return (
+        weight: w * detraining,
+        reps: prevTarget,
+        sets: we.sets,
+        reason: L10n.current.progDetraining,
+      );
+    }
+
+    if (last.minReps < lo) {
+      final fails = state.trailingCount(
+          (s) => s.minReps < lo && s.weight >= w * 0.98);
+      if (fails >= 2) {
+        return (
+          weight: w * (1 - params.weightDecreaseCoefficient),
+          reps: lo,
+          sets: we.sets,
+          reason: L10n.current.progLoadReduced,
+        );
+      }
+      return (
+        weight: w,
+        reps: prevTarget,
+        sets: we.sets,
+        reason: L10n.current.progRetry,
+      );
+    }
+
+    if (last.effort == ExerciseDifficulty.hard) {
+      return (
+        weight: w,
+        reps: prevTarget,
+        sets: we.sets,
+        reason: L10n.current.progMaintainReps,
+      );
+    }
+
+    if (last.minReps >= hi) {
+      final step = _weightStep(w, params, we.exercise, coef, last.effort);
+      return (
+        weight: w + step,
+        reps: lo,
+        sets: _nextSets(we.sets, params.targetSets, newCycle: true),
+        reason: L10n.current.progWeightUp(Units.current.weightDelta(step)),
+      );
+    }
+
+    if (last.minReps >= prevTarget) {
+      final add = last.effort == ExerciseDifficulty.easy ? 2 : 1;
+      final reps = math.min(prevTarget + add, hi);
+      return (
+        weight: w,
+        reps: reps,
+        sets: _nextSets(we.sets, params.targetSets, newCycle: false),
+        reason: L10n.current.progExcellentReps('${reps - prevTarget}'),
+      );
+    }
+
+    return (
+      weight: w,
+      reps: prevTarget,
+      sets: we.sets,
+      reason: L10n.current.progStable,
+    );
+  }
+
+  _Prescription _planBodyweight(
+    WorkoutExercise we,
+    SessionRecord last,
+    TrainingParameters params,
+    double detraining,
+  ) {
+    final prevTarget = last.targetReps;
+
+    if (detraining < 1.0) {
+      return (
+        weight: 0.0,
+        reps: math.max(1, (prevTarget * detraining).round()),
+        sets: we.sets,
+        reason: L10n.current.progDetraining,
+      );
+    }
+
+    final success = last.minReps >= prevTarget &&
+        last.effort != ExerciseDifficulty.hard;
+    if (!success) {
+      return (
+        weight: 0.0,
+        reps: prevTarget,
+        sets: we.sets,
+        reason: last.minReps < prevTarget
+            ? L10n.current.progRetry
+            : L10n.current.progBodyweightMaintain,
+      );
+    }
+
+    final add = last.effort == ExerciseDifficulty.easy ? 2 : 1;
+    final highReps = prevTarget >= math.max(params.maxReps, 12);
+    return (
+      weight: 0.0,
+      reps: math.min(prevTarget + add, 200),
+      sets: _nextSets(we.sets, params.targetSets, newCycle: highReps),
+      reason: L10n.current.progExcellentReps('$add'),
+    );
+  }
+
+  _Prescription _applyInjuryLimit(
+    _Prescription plan,
+    WorkoutExercise we,
+    ExerciseProgressState state,
+    List<WorkoutHistory> histories,
+    TrainingParameters params,
+    double injuryK,
+    DateTime now,
+  ) {
+    final baseWeight = state.hasHistory ? state.last.weight : we.weight;
+    final baseReps = state.hasHistory ? state.last.targetReps : we.targetReps;
+
+    var weight = plan.weight;
+    var reps = plan.reps;
+    if (weight > baseWeight) {
+      weight = baseWeight + (weight - baseWeight) * injuryK;
+    }
+    if (reps > baseReps) {
+      reps = (baseReps + (reps - baseReps) * injuryK).round();
+    }
+
+    if (weight > 0) {
+      final best1RM = ExerciseProgressState.fromHistory(
+              we.exercise, histories,
+              lookbackDays: 3650, now: now)
+          .bestE1RM;
+      if (best1RM > 0) {
+        final cap = ExerciseProgressState.weightForReps(
+            best1RM * injuryK, reps, params.targetRir);
+        if (weight > cap) weight = cap;
       }
     }
 
-    double multiplier = 1.0;
+    final setCap = math.max(1, (params.targetSets * injuryK).ceil());
+    return (
+      weight: weight,
+      reps: reps,
+      sets: math.min(plan.sets, setCap),
+      reason: plan.reason,
+    );
+  }
 
-    for (final mg in we.exercise.muscleGroups) {
-      if (expandedFocus.contains(mg.group.name.toLowerCase())) {
-        final bonus = switch (mg.intensity) {
-          MuscleGroupIntensity.primary => 0.30,
-          MuscleGroupIntensity.secondary => 0.15,
-          MuscleGroupIntensity.stabilizer => 0.05,
-        };
-        if (1.0 + bonus > multiplier) multiplier = 1.0 + bonus;
-      }
+  _Prescription _applyDailyAdjustments(
+    _Prescription plan,
+    ExerciseProgressState state, {
+    required WellnessModifiers wellness,
+    required bool deload,
+    required double muscleRecoveryFactor,
+  }) {
+    final wellnessWeight = math.min(1.0, wellness.weightMultiplier);
+    final wellnessVolume = math.min(1.0, wellness.volumeMultiplier);
+
+    var weight = plan.weight;
+    var volume = wellnessVolume;
+    if (deload) {
+      weight = math.min(weight, state.last.weight) * _deloadWeightFactor;
+      volume *= _deloadVolumeFactor;
+    }
+    weight *= wellnessWeight * muscleRecoveryFactor;
+    final sets = math.max(1, (plan.sets * volume).round());
+
+    var reason = plan.reason;
+    if (deload) {
+      reason = L10n.current.progDeload;
+    } else if (muscleRecoveryFactor < 1.0 && plan.weight > 0) {
+      reason = L10n.current.progLimitedRecovery;
+    }
+    if (wellnessWeight < 0.95 || wellnessVolume < 0.95) {
+      reason += L10n.current.progWellnessConsidered;
     }
 
-    return multiplier;
+    return (weight: weight, reps: plan.reps, sets: sets, reason: reason);
   }
 
   Future<void> applyProgressionToProgram(String workoutId) async {
@@ -593,53 +694,20 @@ class ProgressionService {
       return;
     }
 
-    final histories = dataManager.workoutHistory;
-
-    final wellnessService = WellnessService();
-    await wellnessService.load();
-    final todayWellness = wellnessService.entries.isNotEmpty
-        ? wellnessService.entries.last
-        : null;
-
     final profileService = ProfileService();
     await profileService.load();
 
-    final goals = profileService.goals
-        .map((g) => TrainingGoal.values.firstWhere((e) => e.name == g,
-            orElse: () => TrainingGoal.generalFitness))
-        .toList();
-    final experience = profileService.experienceLevel != null
-        ? ExperienceLevel.values.firstWhere(
-            (e) => e.name == profileService.experienceLevel,
-            orElse: () => ExperienceLevel.intermediate)
-        : ExperienceLevel.intermediate;
-    final intensity = profileService.preferredIntensity != null
-        ? TrainingIntensity.values.firstWhere(
-            (e) => e.name == profileService.preferredIntensity,
-            orElse: () => TrainingIntensity.moderate)
-        : TrainingIntensity.moderate;
-
-    final profile = UserProfile(
-      goals: goals,
-      experienceLevel: experience,
-      trainingFocus: profileService.trainingFocus,
-      preferredIntensity: intensity,
-      age: profileService.age,
-      weightKg: profileService.weightKg,
-      yearsTraining: profileService.yearsTraining,
-    );
-
     final result = await suggestNextWorkout(
       workout,
-      histories,
-      profile: profile,
-      todayWellness: todayWellness,
+      dataManager.workoutHistory,
+      profile: profileService.toUserProfile(),
+      applyDailyAdjustments: false,
     );
 
-    final updatedWorkout = result['workout'] as Workout;
+    final plan = result['plan'] as Workout;
     final reasons = result['reasons'] as Map<String, String>;
 
-    dataManager.updateWorkoutById(workoutId, updatedWorkout);
+    dataManager.updateWorkoutById(workoutId, plan);
 
     debugPrint('[PROGRESSION] Applied progression to program: ${workout.name}');
     for (var entry in reasons.entries) {
@@ -647,3 +715,5 @@ class ProgressionService {
     }
   }
 }
+
+typedef _Prescription = ({double weight, int reps, int sets, String reason});
