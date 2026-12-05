@@ -1658,6 +1658,10 @@
   "@inRecovery": {
     "description": "In recovery section heading"
   },
+  "almostRecovered": "Almost recovered",
+  "@almostRecovered": {
+    "description": "Muscle recovery legend: last stage before fully recovered (yellow)"
+  },
   "requireRest": "Require rest",
   "@requireRest": {
     "description": "Require rest section heading"
@@ -2806,13 +2810,10 @@
   "recoveryReallyNeedTrain": "Really need to train!",
   "recoveryDefinitelyTime": "Definitely time to train",
   "recoveryTrainedToday": "Trained today - rest",
-  "recoveryProgress": "Recovery ({days}/{optimal} days)",
-  "@recoveryProgress": {
+  "recoveryPercent": "Recovered {percent}%",
+  "@recoveryPercent": {
     "placeholders": {
-      "days": {
-        "type": "int"
-      },
-      "optimal": {
+      "percent": {
         "type": "int"
       }
     }
@@ -2865,7 +2866,29 @@
   "reasonGoodEnergy": "Good energy levels detected",
   "progNoHistory": "No history — using programmed parameters",
   "progNewExercise": "New exercise — parameters tailored to your goals",
-  "progDeload": "Deload week — recovering at 90% of your last weight",
+  "progDeload": "Deload — 90% weight and fewer sets to recover",
+  "progGoalRange": "Goal range {min}–{max} reps — weight recalculated",
+  "@progGoalRange": {
+    "placeholders": {
+      "min": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "progWeightUp": "Top of the range on every set — +{delta}",
+  "@progWeightUp": {
+    "placeholders": {
+      "delta": {
+        "type": "String"
+      }
+    }
+  },
+  "progRetry": "Not all reps done — same weight again",
+  "progDurationCap": " (sets trimmed to fit your session length)",
+  "progCardioKept": "Cardio — keeping programmed parameters",
   "progExcellentReps": "Excellent performance — +{reps} rep target",
   "@progExcellentReps": {
     "placeholders": {
@@ -2878,7 +2901,8 @@
   "progMaintainReps": "Challenging workout — maintaining last session reps",
   "progBodyweightMaintain": "Bodyweight exercise — maintaining level",
   "progWellnessReduced": "Reduced load — wellness adjustment applied",
-  "progLimitedRecovery": "Limited recovery — maintaining last session weight",
+  "progLimitedRecovery": "Limited recovery — load reduced for today",
+  "progDetraining": "Long break — load reduced to ease back in",
   "progTrendingUp": "Trending up — {delta} based on your last month",
   "@progTrendingUp": {
     "placeholders": {
