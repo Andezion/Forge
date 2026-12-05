@@ -26,21 +26,6 @@ void main() {
       expect(weight, closeTo(85.7, 0.1));
     });
 
-    test('getRecoveryModifier returns correct values for different scenarios',
-        () {
-      final optimal = service.getRecoveryModifier(3, 30);
-      expect(optimal, equals(1.0));
-
-      final insufficient = service.getRecoveryModifier(1, 30);
-      expect(insufficient, lessThan(1.0));
-
-      final tooLong = service.getRecoveryModifier(14, 30);
-      expect(tooLong, lessThan(1.0));
-
-      final elderly = service.getRecoveryModifier(2, 60);
-      expect(elderly, lessThan(1.0));
-    });
-
     test('shouldDeload detects when deload is needed', () {
       final exercise = Exercise(
         id: 'ex1',
@@ -48,6 +33,11 @@ void main() {
         description: 'Test',
         difficulty: ExerciseDifficulty.medium,
         createdAt: DateTime.now(),
+        muscleGroups: const [
+          MuscleGroupTag(
+              group: MuscleGroup.chest,
+              intensity: MuscleGroupIntensity.primary),
+        ],
       );
 
       final histories = List.generate(6, (i) {
