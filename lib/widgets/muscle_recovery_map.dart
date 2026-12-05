@@ -8,6 +8,13 @@ import '../utils/muscle_group_utils.dart';
 import 'body_map/body_map.dart';
 import 'body_map/body_map_data.dart';
 
+Color recoveryStatusColor(RecoveryStatus status) => switch (status) {
+      RecoveryStatus.ready => AppColors.success,
+      RecoveryStatus.almostReady => AppColors.caution,
+      RecoveryStatus.recovering => AppColors.warning,
+      RecoveryStatus.rest => AppColors.error,
+    };
+
 class MuscleRecoveryMap extends StatefulWidget {
   final Map<MuscleGroup, int> daysSinceTraining;
   final Map<MuscleGroup, double> recoveryPriorities;
@@ -25,11 +32,8 @@ class MuscleRecoveryMap extends StatefulWidget {
 class _MuscleRecoveryMapState extends State<MuscleRecoveryMap> {
   BodyMapRegion? _selected;
 
-  static Color _statusColor(double priority) {
-    if (priority >= 0.7) return AppColors.success;
-    if (priority >= 0.3) return AppColors.warning;
-    return AppColors.error;
-  }
+  static Color _statusColor(double priority) =>
+      recoveryStatusColor(MuscleRecoveryTracker.statusFor(priority));
 
   void _toggle(BodyMapRegion muscle) {
     setState(
@@ -102,6 +106,7 @@ class _MuscleRecoveryMapState extends State<MuscleRecoveryMap> {
       alignment: WrapAlignment.center,
       children: [
         _legendItem(AppColors.success, l10n.readyToTrain),
+        _legendItem(AppColors.caution, l10n.almostRecovered),
         _legendItem(AppColors.warning, l10n.inRecovery),
         _legendItem(AppColors.error, l10n.requireRest),
       ],
@@ -129,7 +134,7 @@ class _MuscleRecoveryMapState extends State<MuscleRecoveryMap> {
     final days = widget.daysSinceTraining[group] ?? 0;
     final priority = widget.recoveryPriorities[group] ?? 0.5;
     final recommendation = MuscleRecoveryTracker()
-        .getRecoveryRecommendations({group: days})[group];
+        .getRecoveryRecommendations({group: days}, {group: priority})[group];
 
     return Row(
       children: [
