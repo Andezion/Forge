@@ -3,6 +3,7 @@ import 'package:dyplom/l10n/generated/app_localizations.dart';
 import '../models/exercise.dart';
 import '../services/muscle_recovery_tracker.dart';
 import '../constants/app_colors.dart';
+import 'muscle_recovery_map.dart' show recoveryStatusColor;
 
 class MuscleRecoveryCard extends StatelessWidget {
   final Map<MuscleGroup, int> daysSinceTraining;
@@ -173,15 +174,8 @@ class MuscleRecoveryCard extends StatelessWidget {
     );
   }
 
-  Color _getPriorityColor(double priority) {
-    if (priority >= 0.7) {
-      return Colors.green;
-    } else if (priority >= 0.4) {
-      return Colors.orange;
-    } else {
-      return Colors.red;
-    }
-  }
+  Color _getPriorityColor(double priority) =>
+      recoveryStatusColor(MuscleRecoveryTracker.statusFor(priority));
 
   String _getDaysWord(int days) {
     if (days % 10 == 1 && days % 100 != 11) {
@@ -196,7 +190,11 @@ class MuscleRecoveryCard extends StatelessWidget {
 
   List<MuscleGroup> _getRecoveringMuscles() {
     return recoveryPriorities.entries
-        .where((e) => e.value >= 0.3 && e.value < 0.7)
+        .where((e) {
+          final s = MuscleRecoveryTracker.statusFor(e.value);
+          return s == RecoveryStatus.recovering ||
+              s == RecoveryStatus.almostReady;
+        })
         .map((e) => e.key)
         .toList()
       ..sort(
