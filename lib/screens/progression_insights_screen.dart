@@ -3,6 +3,7 @@ import 'package:dyplom/l10n/generated/app_localizations.dart';
 import '../utils/units.dart';
 import '../services/progression_service.dart';
 import '../services/data_manager.dart';
+import '../services/wellness_service.dart';
 import '../models/workout.dart';
 import '../constants/app_colors.dart';
 import '../constants/app_text_styles.dart';
@@ -56,9 +57,13 @@ class _ProgressionInsightsScreenState extends State<ProgressionInsightsScreen> {
       await _dataManager.initialize();
       final histories = _dataManager.workoutHistory;
 
+      final wellness = WellnessService();
+      await wellness.load();
+
       final result = await _progressionService.suggestNextWorkout(
         widget.workout,
         histories,
+        todayWellness: wellness.todayEntry,
       );
 
       final metrics = <String, ProgressMetrics>{};
