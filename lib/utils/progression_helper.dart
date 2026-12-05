@@ -3,6 +3,7 @@ import '../models/workout.dart';
 import '../models/workout_history.dart';
 import '../services/progression_service.dart';
 import '../services/data_manager.dart';
+import '../services/wellness_service.dart';
 import '../constants/app_colors.dart';
 import '../constants/app_text_styles.dart';
 
@@ -21,9 +22,13 @@ class ProgressionHelper {
         return originalWorkout;
       }
 
+      final wellness = WellnessService();
+      await wellness.load();
+
       final result = await _progressionService.suggestNextWorkout(
         originalWorkout,
         histories,
+        todayWellness: wellness.todayEntry,
       );
 
       final optimizedWorkout = result['workout'] as Workout;
