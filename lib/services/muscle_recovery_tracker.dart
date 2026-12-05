@@ -1,95 +1,213 @@
+import 'dart:math' as math;
+
 import '../l10n/l10n.dart';
 import '../models/exercise.dart';
+import '../models/user.dart';
 import '../utils/muscle_group_utils.dart';
 import '../models/workout_history.dart';
 
+enum RecoveryStatus { rest, recovering, almostReady, ready }
+
 class MuscleRecoveryTracker {
-  static const Map<MuscleGroup, int> _optimalRecoveryDays = {
-    MuscleGroup.legs: 3,
-    MuscleGroup.back: 3,
-    MuscleGroup.chest: 2,
-    MuscleGroup.shoulders: 2,
-    MuscleGroup.glutes: 3,
-    MuscleGroup.biceps: 2,
-    MuscleGroup.triceps: 2,
-    MuscleGroup.forearms: 1,
-    MuscleGroup.wrists: 1,
-    MuscleGroup.core: 1,
-    MuscleGroup.calves: 2,
-    MuscleGroup.cardio: 1,
+  final int? age;
+  final Gender? gender;
+
+  MuscleRecoveryTracker({this.age, this.gender});
+
+  factory MuscleRecoveryTracker.forProfile(UserProfile? profile) =>
+      MuscleRecoveryTracker(age: profile?.age, gender: profile?.gender);
+
+  static const Map<MuscleGroup, double> baseHalfLifeHours = {
+    MuscleGroup.legs: 36,
+    MuscleGroup.back: 36,
+    MuscleGroup.glutes: 36,
+    MuscleGroup.chest: 30,
+    MuscleGroup.shoulders: 30,
+    MuscleGroup.biceps: 20,
+    MuscleGroup.triceps: 20,
+    MuscleGroup.calves: 20,
+    MuscleGroup.core: 20,
+    MuscleGroup.forearms: 16,
+    MuscleGroup.wrists: 16,
+    MuscleGroup.cardio: 12,
   };
 
-  Map<MuscleGroup, int> calculateDaysSinceLastTraining(
-      List<WorkoutHistory> histories,
-      {Map<String, Exercise>? currentExercises}) {
-    final result = <MuscleGroup, int>{};
-    final now = DateTime.now();
+  static const int windowDays = 14;
 
-    for (var group in MuscleGroup.values) {
-      result[group] = 14;
+  static const int untrainedDays = 14;
+
+  static const double referenceFatigue = 10.0;
+
+  static const double recoveringThreshold = 0.35;
+  static const double almostReadyThreshold = 0.6;
+  static const double readyThreshold = 0.85;
+
+  static double roleWeight(MuscleGroupIntensity role) => switch (role) {
+        MuscleGroupIntensity.primary => 1.0,
+        MuscleGroupIntensity.secondary => 0.5,
+        MuscleGroupIntensity.stabilizer => 0.2,
+      };
+
+  static double effortWeight(ExerciseDifficulty? effort) => switch (effort) {
+        ExerciseDifficulty.easy => 0.7,
+        ExerciseDifficulty.hard => 1.3,
+        _ => 1.0,
+      };
+
+  static double ageRecoveryFactor(int? age) {
+    final a = age ?? 30;
+    if (a <= 30) return 1.0;
+    if (a <= 40) return 1.1;
+    if (a <= 50) return 1.2;
+    if (a <= 60) return 1.35;
+    return 1.5;
+  }
+
+  static double sexRecoveryFactor(Gender? gender) =>
+      gender == Gender.female ? 0.9 : 1.0;
+
+  double halfLifeHours(MuscleGroup group) =>
+      (baseHalfLifeHours[group] ?? 24) *
+      ageRecoveryFactor(age) *
+      sexRecoveryFactor(gender);
+
+  static RecoveryStatus statusFor(double priority) {
+    if (priority >= readyThreshold) return RecoveryStatus.ready;
+    if (priority >= almostReadyThreshold) return RecoveryStatus.almostReady;
+    if (priority >= recoveringThreshold) return RecoveryStatus.recovering;
+    return RecoveryStatus.rest;
+  }
+
+  static List<MuscleGroupTag> _tagsOf(
+      Exercise exercise, Map<String, Exercise>? currentExercises) {
+    if (exercise.muscleGroups.isNotEmpty || currentExercises == null) {
+      return exercise.muscleGroups;
     }
+    return currentExercises[exercise.id]?.muscleGroups ?? const [];
+  }
 
-    if (histories.isEmpty) {
-      return result;
-    }
+  Map<MuscleGroup, double> calculateFatigue(
+    List<WorkoutHistory> histories, {
+    Map<String, Exercise>? currentExercises,
+    DateTime? now,
+  }) {
+    final n = now ?? DateTime.now();
+    final from = n.subtract(const Duration(days: windowDays));
+    final fatigue = {for (final g in MuscleGroup.values) g: 0.0};
 
-    final lastTrainingDates = <MuscleGroup, DateTime>{};
+    for (final history in histories) {
+      if (history.date.isBefore(from)) continue;
+      final hoursAgo =
+          math.max(0.0, n.difference(history.date).inMinutes / 60.0);
 
-    for (var history in histories.reversed) {
-      final session = history.session;
+      for (final result in history.session.exerciseResults) {
+        final sets = result.setResults.isNotEmpty
+            ? result.setResults.length
+            : result.targetSets;
+        if (sets <= 0) continue;
+        final effort = effortWeight(result.perceivedDifficulty);
 
-      for (var exerciseResult in session.exerciseResults) {
-        final exercise = exerciseResult.exercise;
-
-        var muscleGroups = exercise.muscleGroups;
-        if (muscleGroups.isEmpty && currentExercises != null) {
-          final currentExercise = currentExercises[exercise.id];
-          if (currentExercise != null) {
-            muscleGroups = currentExercise.muscleGroups;
-          }
-        }
-
-        for (var muscleTag in muscleGroups) {
-          final group = muscleTag.group;
-
-          if (!lastTrainingDates.containsKey(group)) {
-            lastTrainingDates[group] = history.date;
-          }
+        for (final tag in _tagsOf(result.exercise, currentExercises)) {
+          final decay =
+              math.pow(0.5, hoursAgo / halfLifeHours(tag.group)).toDouble();
+          fatigue[tag.group] = fatigue[tag.group]! +
+              sets * roleWeight(tag.intensity) * effort * decay;
         }
       }
     }
+    return fatigue;
+  }
 
-    for (var entry in lastTrainingDates.entries) {
-      final daysSince = now.difference(entry.value).inDays;
-      result[entry.key] = daysSince;
-    }
-
-    return result;
+  Map<MuscleGroup, double> calculateRecovery(
+    List<WorkoutHistory> histories, {
+    Map<String, Exercise>? currentExercises,
+    DateTime? now,
+  }) {
+    final fatigue = calculateFatigue(histories,
+        currentExercises: currentExercises, now: now);
+    return {
+      for (final e in fatigue.entries)
+        e.key: (1.0 - e.value / referenceFatigue).clamp(0.0, 1.0),
+    };
   }
 
   Map<MuscleGroup, double> calculateRecoveryPriority(
-      Map<MuscleGroup, int> daysSinceTraining) {
-    final result = <MuscleGroup, double>{};
+    List<WorkoutHistory> histories, {
+    Map<String, Exercise>? currentExercises,
+    DateTime? now,
+  }) {
+    final recovery = calculateRecovery(histories,
+        currentExercises: currentExercises, now: now);
+    final days = calculateDaysSinceLastTraining(histories,
+        currentExercises: currentExercises, now: now);
 
-    for (var entry in daysSinceTraining.entries) {
-      final group = entry.key;
-      final daysSince = entry.value;
-      final optimalDays = _optimalRecoveryDays[group] ?? 2;
+    return {
+      for (final g in MuscleGroup.values)
+        g: recovery[g]! +
+            (recovery[g]! >= readyThreshold
+                ? ((days[g]! - 4) / 10.0).clamp(0.0, 0.5)
+                : 0.0),
+    };
+  }
 
-      if (daysSince < optimalDays) {
-        result[group] = (daysSince / optimalDays) * 0.3;
-      } else if (daysSince == optimalDays) {
-        result[group] = 0.7;
-      } else if (daysSince < optimalDays * 2) {
-        final excess = daysSince - optimalDays;
-        result[group] = 0.7 + (excess / optimalDays) * 0.3;
-      } else {
-        result[group] =
-            1.0 + ((daysSince - optimalDays * 2) / 7.0).clamp(0, 0.5);
+  static double exerciseRecoveryFactor(
+      Exercise exercise, Map<MuscleGroup, double> recovery) {
+    var tags = exercise.muscleGroups
+        .where((t) => t.intensity == MuscleGroupIntensity.primary);
+    if (tags.isEmpty) {
+      tags = exercise.muscleGroups
+          .where((t) => t.intensity != MuscleGroupIntensity.stabilizer);
+    }
+    if (tags.isEmpty) return 1.0;
+
+    final worst =
+        tags.map((t) => recovery[t.group] ?? 1.0).reduce(math.min);
+    return switch (statusFor(worst)) {
+      RecoveryStatus.ready => 1.0,
+      RecoveryStatus.almostReady => 0.95,
+      RecoveryStatus.recovering => 0.9,
+      RecoveryStatus.rest => 0.85,
+    };
+  }
+
+  Map<MuscleGroup, DateTime> lastTrainedAt(
+    List<WorkoutHistory> histories, {
+    Map<String, Exercise>? currentExercises,
+  }) {
+    final result = <MuscleGroup, DateTime>{};
+    for (final history in histories) {
+      for (final er in history.session.exerciseResults) {
+        for (final tag in _tagsOf(er.exercise, currentExercises)) {
+          if (tag.intensity == MuscleGroupIntensity.stabilizer) continue;
+          final prev = result[tag.group];
+          if (prev == null || history.date.isAfter(prev)) {
+            result[tag.group] = history.date;
+          }
+        }
       }
     }
-
     return result;
+  }
+
+  Map<MuscleGroup, int> calculateDaysSinceLastTraining(
+    List<WorkoutHistory> histories, {
+    Map<String, Exercise>? currentExercises,
+    DateTime? now,
+  }) {
+    final n = now ?? DateTime.now();
+    final today = DateTime(n.year, n.month, n.day);
+    final last = lastTrainedAt(histories, currentExercises: currentExercises);
+
+    return {
+      for (final group in MuscleGroup.values)
+        group: last[group] == null
+            ? untrainedDays
+            : today
+                .difference(DateTime(
+                    last[group]!.year, last[group]!.month, last[group]!.day))
+                .inDays
+                .clamp(0, 9999),
+    };
   }
 
   double calculateWorkoutPriority(
@@ -102,40 +220,37 @@ class MuscleRecoveryTracker {
     int totalWeight = 0;
 
     for (var muscleTag in muscleGroups) {
-      final group = muscleTag.group;
-      final priority = recoveryPriorities[group] ?? 0.5;
-      final weight = muscleTag.score;
-
-      totalPriority += priority * weight;
-      totalWeight += weight;
+      final priority = recoveryPriorities[muscleTag.group] ?? 0.5;
+      totalPriority += priority * muscleTag.score;
+      totalWeight += muscleTag.score;
     }
 
     return totalWeight > 0 ? totalPriority / totalWeight : 0.5;
   }
 
   Map<MuscleGroup, String> getRecoveryRecommendations(
-      Map<MuscleGroup, int> daysSinceTraining) {
+    Map<MuscleGroup, int> daysSinceTraining,
+    Map<MuscleGroup, double> recoveryPriorities,
+  ) {
     final result = <MuscleGroup, String>{};
 
-    for (var entry in daysSinceTraining.entries) {
-      final group = entry.key;
-      final daysSince = entry.value;
-      final optimalDays = _optimalRecoveryDays[group] ?? 2;
+    for (final entry in daysSinceTraining.entries) {
+      final days = entry.value;
+      final priority = recoveryPriorities[entry.key] ?? 1.0;
 
-      if (daysSince >= 10) {
-        result[group] = L10n.current.recoveryReallyNeedTrain;
-      } else if (daysSince >= 7) {
-        result[group] = L10n.current.recoveryDefinitelyTime;
-      } else if (daysSince < 1) {
-        result[group] = L10n.current.recoveryTrainedToday;
-      } else if (daysSince < optimalDays) {
-        result[group] = L10n.current.recoveryProgress(daysSince, optimalDays);
-      } else if (daysSince == optimalDays) {
-        result[group] = L10n.current.readyToTrain;
-      } else if (daysSince < optimalDays * 2) {
-        result[group] = L10n.current.recoveryGoodTime;
+      if (statusFor(priority) != RecoveryStatus.ready) {
+        result[entry.key] = days < 1
+            ? L10n.current.recoveryTrainedToday
+            : L10n.current
+                .recoveryPercent((priority.clamp(0.0, 1.0) * 100).round());
+      } else if (days >= 10) {
+        result[entry.key] = L10n.current.recoveryReallyNeedTrain;
+      } else if (days >= 7) {
+        result[entry.key] = L10n.current.recoveryDefinitelyTime;
+      } else if (days >= 4) {
+        result[entry.key] = L10n.current.recoveryGoodTime;
       } else {
-        result[group] = L10n.current.recoveryLongTime(daysSince);
+        result[entry.key] = L10n.current.readyToTrain;
       }
     }
 
@@ -145,7 +260,7 @@ class MuscleRecoveryTracker {
   List<MuscleGroup> getMusclesToTrain(
       Map<MuscleGroup, double> recoveryPriorities) {
     return recoveryPriorities.entries
-        .where((e) => e.value >= 0.7)
+        .where((e) => statusFor(e.value) == RecoveryStatus.ready)
         .map((e) => e.key)
         .toList()
       ..sort(
@@ -155,16 +270,11 @@ class MuscleRecoveryTracker {
   List<MuscleGroup> getMusclesToRest(
       Map<MuscleGroup, double> recoveryPriorities) {
     return recoveryPriorities.entries
-        .where((e) => e.value < 0.3)
+        .where((e) => statusFor(e.value) == RecoveryStatus.rest)
         .map((e) => e.key)
         .toList()
       ..sort(
           (a, b) => recoveryPriorities[a]!.compareTo(recoveryPriorities[b]!));
-  }
-
-  bool isSafeToTrain(MuscleGroup group, int daysSinceTraining) {
-    final optimalDays = _optimalRecoveryDays[group] ?? 2;
-    return daysSinceTraining >= optimalDays;
   }
 
   static String getMuscleGroupDisplayName(MuscleGroup group) =>
