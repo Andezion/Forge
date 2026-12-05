@@ -14,6 +14,19 @@ class WellnessService extends ChangeNotifier {
 
   WellnessEntry? get lastEntry => _entries.isEmpty ? null : _entries.first;
 
+  WellnessEntry? get todayEntry => todayFrom(_entries);
+
+  static WellnessEntry? todayFrom(List<WellnessEntry> entries,
+      {DateTime? now}) {
+    if (entries.isEmpty) return null;
+    final latest = entries.reduce(
+        (a, b) => a.timestamp.isAfter(b.timestamp) ? a : b);
+    final n = now ?? DateTime.now();
+    final t = latest.timestamp;
+    final sameDay = t.year == n.year && t.month == n.month && t.day == n.day;
+    return sameDay ? latest : null;
+  }
+
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getStringList(_key) ?? [];
