@@ -47,18 +47,36 @@ class SetEntryValues {
     this.calories,
   });
 
-  ExerciseSetResult toSetResult({
-    required int setNumber,
-    required int durationSeconds,
-  }) {
+  ExerciseSetResult toSetResult({required int setNumber}) {
     return ExerciseSetResult(
       setNumber: setNumber,
       actualReps: reps,
       weight: weight,
       timestamp: DateTime.now(),
-      durationSeconds: durationSeconds,
       durationMinutes: minutes,
       calories: calories,
+    );
+  }
+}
+
+class PerSideNote extends StatelessWidget {
+  const PerSideNote({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Icon(Icons.back_hand_outlined, size: 14, color: AppColors.primary),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text(
+            AppLocalizations.of(context)!.perSideNote,
+            style: AppTextStyles.caption.copyWith(color: AppColors.primary),
+            textAlign: TextAlign.center,
+          ),
+        ),
+      ],
     );
   }
 }
