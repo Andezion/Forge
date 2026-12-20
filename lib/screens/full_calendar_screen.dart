@@ -482,13 +482,6 @@ class _WorkoutCardWidgetState extends State<_WorkoutCardWidget> {
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               ),
-                              const SizedBox(width: 8),
-                              Text(
-                                '${set.durationSeconds}s',
-                                style: AppTextStyles.caption.copyWith(
-                                  color: AppColors.textSecondary,
-                                ),
-                              ),
                             ],
                           ),
                         );
