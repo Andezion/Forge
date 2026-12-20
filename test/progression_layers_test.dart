@@ -64,7 +64,6 @@ WorkoutHistory _history(
               actualReps: reps,
               weight: weight,
               timestamp: date,
-              durationSeconds: 60,
             ),
           ),
           perceivedDifficulty: difficulty,
