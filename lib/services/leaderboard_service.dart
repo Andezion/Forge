@@ -90,11 +90,7 @@ class LeaderboardService extends ChangeNotifier {
     double totalWeight = 0;
     for (var history in workoutHistory) {
       for (var exerciseResult in history.session.exerciseResults) {
-        for (var setResult in exerciseResult.setResults) {
-          final effectiveWeight =
-              setResult.weight > 0 ? setResult.weight : userBodyWeight;
-          totalWeight += effectiveWeight * setResult.actualReps;
-        }
+        totalWeight += exerciseResult.totalVolume(bodyWeight: userBodyWeight);
       }
     }
 
@@ -394,11 +390,8 @@ class LeaderboardService extends ChangeNotifier {
     for (var history in workoutHistory) {
       if (history.date.isAfter(oneWeekAgo)) {
         for (var exerciseResult in history.session.exerciseResults) {
-          for (var setResult in exerciseResult.setResults) {
-            final effectiveWeight =
-                setResult.weight > 0 ? setResult.weight : userBodyWeight;
-            currentWeekWeight += effectiveWeight * setResult.actualReps;
-          }
+          currentWeekWeight +=
+              exerciseResult.totalVolume(bodyWeight: userBodyWeight);
         }
       }
     }
@@ -408,11 +401,8 @@ class LeaderboardService extends ChangeNotifier {
       if (history.date.isAfter(twoWeeksAgo) &&
           history.date.isBefore(oneWeekAgo)) {
         for (var exerciseResult in history.session.exerciseResults) {
-          for (var setResult in exerciseResult.setResults) {
-            final effectiveWeight =
-                setResult.weight > 0 ? setResult.weight : userBodyWeight;
-            previousWeekWeight += effectiveWeight * setResult.actualReps;
-          }
+          previousWeekWeight +=
+              exerciseResult.totalVolume(bodyWeight: userBodyWeight);
         }
       }
     }
