@@ -22,7 +22,6 @@ class ProgressMetrics {
   final double avgWeight;
   final double avgRepsPerSet;
   final int sessionsCount;
-  final int avgDurationSeconds;
   final ExerciseDifficulty? lastPerceivedDifficulty;
   final double weightTrend;
   final double performanceTrend;
@@ -36,7 +35,6 @@ class ProgressMetrics {
     required this.avgWeight,
     required this.avgRepsPerSet,
     required this.sessionsCount,
-    required this.avgDurationSeconds,
     required this.lastPerceivedDifficulty,
     this.weightTrend = 0.0,
     this.performanceTrend = 0.0,
@@ -191,7 +189,6 @@ class ProgressionService {
         avgWeight: 0.0,
         avgRepsPerSet: 0.0,
         sessionsCount: 0,
-        avgDurationSeconds: 0,
         lastPerceivedDifficulty: null,
         weightTrend: 0.0,
         performanceTrend: 0.0,
@@ -205,7 +202,6 @@ class ProgressionService {
     double totalCompletion = 0.0;
     double totalWeight = 0.0;
     double totalReps = 0.0;
-    int totalDuration = 0;
     ExerciseDifficulty? lastPerceived;
 
     final weightPerSession = <double>[];
@@ -237,7 +233,6 @@ class ProgressionService {
         avgWeightThisSession =
             er.setResults.fold(0.0, (s, r) => s + r.weight) / sets;
         repsThisSession = achievedReps / sets;
-        totalDuration += er.setResults.fold(0, (s, r) => s + r.durationSeconds);
         for (var setResult in er.setResults) {
           final estimated =
               calculate1RM(setResult.weight, setResult.actualReps);
@@ -267,7 +262,6 @@ class ProgressionService {
       avgWeight: totalWeight / count,
       avgRepsPerSet: count == 0 ? 0.0 : (totalReps / count),
       sessionsCount: count,
-      avgDurationSeconds: count == 0 ? 0 : (totalDuration ~/ count),
       lastPerceivedDifficulty: lastPerceived,
       weightTrend: weightSlope,
       performanceTrend: repsSlope,
@@ -334,6 +328,18 @@ class ProgressionService {
         continue;
       }
 
+      if (we.isCardio) {
+        final plan = _planCardio(we, histories, at, injuryK);
+        planExercises.add(plan.we);
+        final volume = applyDailyAdjustments
+            ? math.min(1.0, wellnessModifiers.volumeMultiplier)
+            : 1.0;
+        todayExercises.add(_scaleCardio(plan.we, volume));
+        reasons[we.exercise.id] = plan.reason +
+            (volume < 0.95 ? L10n.current.progWellnessConsidered : '');
+        continue;
+      }
+
       final state =
           ExerciseProgressState.fromHistory(we.exercise, histories, now: at);
 
@@ -394,8 +400,17 @@ class ProgressionService {
       excluded.clear();
     }
 
-    final capped =
-        coef.capSessionSets([for (final e in planExercises) e.sets]);
+    // Cardio is always a single set and is not part of the set budget.
+    final strength = [
+      for (var i = 0; i < planExercises.length; i++)
+        if (!planExercises[i].isCardio) i
+    ];
+    final cappedStrength =
+        coef.capSessionSets([for (final i in strength) planExercises[i].sets]);
+    final capped = [for (final e in planExercises) e.sets];
+    for (var k = 0; k < strength.length; k++) {
+      capped[strength[k]] = cappedStrength[k];
+    }
     for (var i = 0; i < planExercises.length; i++) {
       if (capped[i] >= planExercises[i].sets) continue;
       planExercises[i] = planExercises[i].copyWith(sets: capped[i]);
@@ -445,15 +460,6 @@ class ProgressionService {
     ProfileCoefficients coef,
     DateTime now,
   ) {
-    if (we.exercise.exerciseType == ExerciseType.cardio) {
-      return (
-        weight: we.weight,
-        reps: we.targetReps,
-        sets: we.sets,
-        reason: L10n.current.progCardioKept,
-      );
-    }
-
     final lo = params.minReps;
     final hi = params.maxReps;
     final rir = params.targetRir;
@@ -569,6 +575,115 @@ class ProgressionService {
       reps: prevTarget,
       sets: we.sets,
       reason: L10n.current.progStable,
+    );
+  }
+
+  static const int _maxCardioMinutes = 300;
+  static const double _maxCardioCalories = 3000;
+  static const double _cardioStep = 0.10;
+  static const double _cardioEasyStep = 0.15;
+
+  static (ExerciseResult, DateTime)? _lastPerformed(
+      Exercise exercise, List<WorkoutHistory> histories) {
+    (ExerciseResult, DateTime)? best;
+    for (final h in histories) {
+      if (best != null && !h.date.isAfter(best.$2)) continue;
+      for (final er in h.session.exerciseResults) {
+        if (er.exercise.id == exercise.id && er.setResults.isNotEmpty) {
+          best = (er, h.date);
+        }
+      }
+    }
+    return best;
+  }
+
+  ({WorkoutExercise we, String reason}) _planCardio(
+    WorkoutExercise we,
+    List<WorkoutHistory> histories,
+    DateTime now,
+    double injuryK,
+  ) {
+    final byCalories = we.progressesByCalories;
+    final lastSession = _lastPerformed(we.exercise, histories);
+    if (lastSession == null) {
+      return (we: we, reason: L10n.current.progCardioKept);
+    }
+    final (last, date) = lastSession;
+
+    final double? target = byCalories
+        ? (last.targetCalories ?? we.targetCalories)
+        : (last.targetDurationMinutes ?? we.targetDurationMinutes)?.toDouble();
+    final double? achieved = byCalories
+        ? last.totalCalories
+        : (last.totalMinutes > 0 ? last.totalMinutes.toDouble() : null);
+
+    WorkoutExercise withTarget(double value) => byCalories
+        ? we.copyWith(
+            targetCalories:
+                ((value / 5).round() * 5.0).clamp(10.0, _maxCardioCalories))
+        : we.copyWith(
+            targetDurationMinutes:
+                value.round().clamp(1, _maxCardioMinutes));
+
+    if (achieved == null) {
+      return (
+        we: we,
+        reason: byCalories
+            ? L10n.current.progCardioNoCalories
+            : L10n.current.progCardioKept,
+      );
+    }
+    final base = target ?? achieved;
+
+    final detraining = detrainingModifier(now.difference(date).inDays);
+    if (detraining < 1.0) {
+      return (
+        we: withTarget(base * detraining),
+        reason: L10n.current.progDetraining,
+      );
+    }
+
+    if (achieved < base) {
+      return (we: withTarget(base), reason: L10n.current.progCardioRetry);
+    }
+    if (last.perceivedDifficulty == ExerciseDifficulty.hard) {
+      return (we: withTarget(base), reason: L10n.current.progCardioHard);
+    }
+
+    final easy = last.perceivedDifficulty == ExerciseDifficulty.easy;
+    final minStep = byCalories ? (easy ? 15.0 : 10.0) : (easy ? 2.0 : 1.0);
+    var step =
+        math.max(minStep, base * (easy ? _cardioEasyStep : _cardioStep));
+    step = byCalories ? (step / 5).round() * 5.0 : step.roundToDouble();
+    if (injuryK < 1.0) {
+      step = byCalories
+          ? (step * injuryK / 5).floor() * 5.0
+          : (step * injuryK).floorToDouble();
+      if (step <= 0) {
+        return (we: withTarget(base), reason: L10n.current.progStable);
+      }
+    }
+
+    final next = withTarget(base + step);
+    return (
+      we: next,
+      reason: byCalories
+          ? L10n.current.progCardioCaloriesUp(
+              (next.targetCalories! - base).round().toString())
+          : L10n.current.progCardioMinutesUp(
+              (next.targetDurationMinutes! - base.round()).toString()),
+    );
+  }
+
+  static WorkoutExercise _scaleCardio(WorkoutExercise we, double factor) {
+    if (factor >= 1.0) return we;
+    final minutes = we.targetDurationMinutes;
+    return we.copyWith(
+      targetDurationMinutes:
+          minutes != null ? math.max(1, (minutes * factor).round()) : null,
+      targetCalories: we.progressesByCalories
+          ? math.max(5.0, ((we.targetCalories! * factor) / 5).round() * 5.0)
+          : null,
     );
   }
 
