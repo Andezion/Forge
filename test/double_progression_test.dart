@@ -62,7 +62,6 @@ WorkoutHistory _session(
                 actualReps: reps[i],
                 weight: weight,
                 timestamp: date,
-                durationSeconds: 60,
               ),
           ],
           perceivedDifficulty: effort,
