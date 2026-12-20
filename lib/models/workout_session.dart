@@ -1,12 +1,12 @@
 import '../l10n/l10n.dart';
 import 'exercise.dart';
+import 'workout.dart';
 
 class ExerciseSetResult {
   final int setNumber;
   final int actualReps;
   final double weight;
   final DateTime timestamp;
-  final int durationSeconds;
 
   final int? durationMinutes;
 
@@ -17,7 +17,6 @@ class ExerciseSetResult {
     required this.actualReps,
     required this.weight,
     required this.timestamp,
-    required this.durationSeconds,
     this.durationMinutes,
     this.calories,
   });
@@ -28,7 +27,6 @@ class ExerciseSetResult {
       'actualReps': actualReps,
       'weight': weight,
       'timestamp': timestamp.toIso8601String(),
-      'durationSeconds': durationSeconds,
       if (durationMinutes != null) 'durationMinutes': durationMinutes,
       if (calories != null) 'calories': calories,
     };
@@ -40,11 +38,19 @@ class ExerciseSetResult {
       actualReps: json['actualReps'],
       weight: (json['weight'] as num).toDouble(),
       timestamp: DateTime.parse(json['timestamp']),
-      durationSeconds: json['durationSeconds'],
-      durationMinutes: (json['durationMinutes'] as num?)?.toInt(),
+      durationMinutes: (json['durationMinutes'] as num?)?.toInt() ??
+          _legacyCardioMinutes(json),
       calories: (json['calories'] as num?)?.toDouble(),
     );
   }
+}
+
+int? _legacyCardioMinutes(Map<String, dynamic> json) {
+  final seconds = json['durationSeconds'] as num?;
+  final isCardioSet = (json['actualReps'] ?? 0) == 0 &&
+      ((json['weight'] as num?) ?? 0) == 0;
+  if (seconds == null || seconds <= 0 || !isCardioSet) return null;
+  return (seconds / 60).round();
 }
 
 class ExerciseResult {
@@ -55,6 +61,9 @@ class ExerciseResult {
   final List<ExerciseSetResult> setResults;
   final ExerciseDifficulty? perceivedDifficulty;
 
+  final int? targetDurationMinutes;
+  final double? targetCalories;
+
   ExerciseResult({
     required this.exercise,
     required this.targetSets,
@@ -62,7 +71,34 @@ class ExerciseResult {
     required this.targetWeight,
     required this.setResults,
     this.perceivedDifficulty,
+    this.targetDurationMinutes,
+    this.targetCalories,
   });
+
+  factory ExerciseResult.start(WorkoutExercise we) => ExerciseResult(
+        exercise: we.exercise,
+        targetSets: we.sets,
+        targetReps: we.targetReps,
+        targetWeight: we.weight,
+        setResults: [],
+        targetDurationMinutes: we.targetDurationMinutes,
+        targetCalories: we.targetCalories,
+      );
+
+  int get totalMinutes =>
+      setResults.fold(0, (s, r) => s + (r.durationMinutes ?? 0));
+
+  double? get totalCalories => setResults.any((r) => r.calories != null)
+      ? setResults.fold<double>(0, (s, r) => s + (r.calories ?? 0))
+      : null;
+
+  double setVolume(ExerciseSetResult set, {double bodyWeight = 0}) {
+    final w = set.weight > 0 ? set.weight : bodyWeight;
+    return w * set.actualReps * exercise.sidesMultiplier;
+  }
+
+  double totalVolume({double bodyWeight = 0}) => setResults.fold(
+      0.0, (sum, s) => sum + setVolume(s, bodyWeight: bodyWeight));
 
   Map<String, dynamic> toJson() {
     return {
@@ -72,6 +108,9 @@ class ExerciseResult {
       'targetWeight': targetWeight,
       'setResults': setResults.map((e) => e.toJson()).toList(),
       'perceivedDifficulty': perceivedDifficulty?.name,
+      if (targetDurationMinutes != null)
+        'targetDurationMinutes': targetDurationMinutes,
+      if (targetCalories != null) 'targetCalories': targetCalories,
     };
   }
 
@@ -90,6 +129,8 @@ class ExerciseResult {
               orElse: () => ExerciseDifficulty.medium,
             )
           : null,
+      targetDurationMinutes: (json['targetDurationMinutes'] as num?)?.toInt(),
+      targetCalories: (json['targetCalories'] as num?)?.toDouble(),
     );
   }
 
@@ -108,6 +149,8 @@ class ExerciseResult {
       targetWeight: targetWeight ?? this.targetWeight,
       setResults: setResults ?? this.setResults,
       perceivedDifficulty: perceivedDifficulty ?? this.perceivedDifficulty,
+      targetDurationMinutes: targetDurationMinutes,
+      targetCalories: targetCalories,
     );
   }
 }
