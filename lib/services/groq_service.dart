@@ -186,7 +186,8 @@ class GroqService {
         final avgWeight = sets.isEmpty
             ? er.targetWeight
             : sets.map((s) => s.weight).reduce((a, b) => a + b) / sets.length;
-        return '${er.exercise.name}: ${sets.length}x$avgReps @ ${avgWeight.toStringAsFixed(1)}kg';
+        return '${er.exercise.name}: ${sets.length}x$avgReps @ ${avgWeight.toStringAsFixed(1)}kg'
+            '${er.exercise.isUnilateral ? ' (per side, each side trained separately)' : ''}';
       }).join(', ');
       return '[$date] ${h.session.workoutName}: $exercisesSummary';
     }).join('\n');
@@ -278,7 +279,8 @@ Rules:
         if (sets.isEmpty) {
           return '${er.exercise.name}: ${er.targetSets}x${er.targetReps} @ ${er.targetWeight}kg';
         }
-        final totalReps = sets.map((s) => s.actualReps).reduce((a, b) => a + b);
+        final totalReps = sets.map((s) => s.actualReps).reduce((a, b) => a + b) *
+            er.exercise.sidesMultiplier;
         if (er.exercise.exerciseType == ExerciseType.repsOnly) {
           return '${er.exercise.name}: ${sets.length} sets, $totalReps total reps (bodyweight)';
         }
