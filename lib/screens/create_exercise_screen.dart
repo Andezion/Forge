@@ -26,6 +26,7 @@ class _CreateExerciseScreenState extends State<CreateExerciseScreen> {
   late ExerciseDifficulty _selectedDifficulty;
   late ExerciseType _selectedType;
   late Map<MuscleGroup, MuscleGroupIntensity> _selectedMuscleGroups;
+  late bool _isUnilateral;
 
   bool get _isEditing => widget.existingExercise != null;
 
@@ -40,6 +41,7 @@ class _CreateExerciseScreenState extends State<CreateExerciseScreen> {
     _selectedMuscleGroups = ex != null
         ? {for (var tag in ex.muscleGroups) tag.group: tag.intensity}
         : {};
+    _isUnilateral = ex?.isUnilateral ?? false;
   }
 
   @override
@@ -64,6 +66,8 @@ class _CreateExerciseScreenState extends State<CreateExerciseScreen> {
         exerciseType: _selectedType,
         createdAt: widget.existingExercise?.createdAt ?? DateTime.now(),
         muscleGroups: muscleTags,
+        isUnilateral:
+            _selectedType != ExerciseType.cardio && _isUnilateral,
       );
 
       widget.onExerciseCreated(exercise);
@@ -182,6 +186,57 @@ class _CreateExerciseScreenState extends State<CreateExerciseScreen> {
     final isSelected = _selectedType == type;
     return GestureDetector(
       onTap: () => setState(() => _selectedType = type),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: isSelected ? color.withValues(alpha: 0.15) : AppColors.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: isSelected
+                ? color
+                : AppColors.textSecondary.withValues(alpha: 0.3),
+            width: isSelected ? 2 : 1,
+          ),
+        ),
+        child: Column(
+          children: [
+            Icon(icon,
+                color: isSelected ? color : AppColors.textSecondary, size: 28),
+            const SizedBox(height: 6),
+            Text(
+              label,
+              style: AppTextStyles.caption.copyWith(
+                fontWeight: FontWeight.w700,
+                color: isSelected ? color : AppColors.textPrimary,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 2),
+            Text(
+              subtitle,
+              style: AppTextStyles.caption.copyWith(
+                fontSize: 10,
+                color: AppColors.textSecondary,
+              ),
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSidesCard(
+    String label,
+    String subtitle,
+    IconData icon,
+    bool unilateral,
+  ) {
+    final isSelected = _isUnilateral == unilateral;
+    final color = AppColors.primary;
+    return GestureDetector(
+      onTap: () => setState(() => _isUnilateral = unilateral),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
         padding: const EdgeInsets.all(12),
@@ -365,6 +420,42 @@ class _CreateExerciseScreenState extends State<CreateExerciseScreen> {
                   ),
                 ],
               ),
+              if (_selectedType != ExerciseType.cardio) ...[
+                const SizedBox(height: 24),
+                Text(
+                  AppLocalizations.of(context)!.exerciseSides,
+                  style: AppTextStyles.body1
+                      .copyWith(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  AppLocalizations.of(context)!.exerciseSidesDesc,
+                  style: AppTextStyles.caption
+                      .copyWith(color: AppColors.textSecondary),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _buildSidesCard(
+                        AppLocalizations.of(context)!.sidesBilateral,
+                        AppLocalizations.of(context)!.sidesBilateralDesc,
+                        Icons.fitness_center,
+                        false,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _buildSidesCard(
+                        AppLocalizations.of(context)!.sidesUnilateral,
+                        AppLocalizations.of(context)!.sidesUnilateralDesc,
+                        Icons.back_hand_outlined,
+                        true,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 24),
               Text(
                 AppLocalizations.of(context)!.difficulty,
