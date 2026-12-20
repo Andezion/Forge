@@ -447,6 +447,7 @@ class DataManager extends ChangeNotifier {
             'Rotational forearm strength with dumbbell or resistance band',
         difficulty: ExerciseDifficulty.medium,
         createdAt: DateTime.now(),
+        isUnilateral: true,
         muscleGroups: [
           MuscleGroupTag(
             group: MuscleGroup.forearms,
@@ -477,6 +478,7 @@ class DataManager extends ChangeNotifier {
         description: 'Lateral pulling motion for side pressure technique',
         difficulty: ExerciseDifficulty.hard,
         createdAt: DateTime.now(),
+        isUnilateral: true,
         muscleGroups: [
           MuscleGroupTag(
             group: MuscleGroup.chest,
@@ -498,6 +500,7 @@ class DataManager extends ChangeNotifier {
         description: 'Lat focused rowing for back pressure movement',
         difficulty: ExerciseDifficulty.medium,
         createdAt: DateTime.now(),
+        isUnilateral: true,
         muscleGroups: [
           MuscleGroupTag(
             group: MuscleGroup.back,
@@ -670,6 +673,7 @@ class DataManager extends ChangeNotifier {
         description: 'Single leg squat for leg strength and balance',
         difficulty: ExerciseDifficulty.medium,
         createdAt: DateTime.now(),
+        isUnilateral: true,
         muscleGroups: [
           MuscleGroupTag(
             group: MuscleGroup.legs,
@@ -1067,25 +1071,14 @@ class DataManager extends ChangeNotifier {
 
           if (we.exercise.id == exercise.id) {
             workoutUpdated = true;
-            return WorkoutExercise(
+            return we.copyWith(
               exercise: exercise,
-              sets: we.sets,
-              targetReps: we.targetReps,
-              weight: we.weight,
-              targetDurationMinutes: we.targetDurationMinutes,
               alternativeExercises: updatedAlts,
             );
           }
           if (altsChanged) {
             workoutUpdated = true;
-            return WorkoutExercise(
-              exercise: we.exercise,
-              sets: we.sets,
-              targetReps: we.targetReps,
-              weight: we.weight,
-              targetDurationMinutes: we.targetDurationMinutes,
-              alternativeExercises: updatedAlts,
-            );
+            return we.copyWith(alternativeExercises: updatedAlts);
           }
           return we;
         }).toList();
