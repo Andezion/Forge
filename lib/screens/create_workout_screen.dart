@@ -162,6 +162,9 @@ class _CreateWorkoutScreenState extends State<CreateWorkoutScreen>
     final durationController = TextEditingController(
       text: existing?.targetDurationMinutes?.toString() ?? '30',
     );
+    final caloriesController = TextEditingController(
+      text: existing?.targetCalories?.round().toString() ?? '',
+    );
 
     final result = await showDialog<WorkoutExercise>(
         context: context,
@@ -200,6 +203,26 @@ class _CreateWorkoutScreenState extends State<CreateWorkoutScreen>
                             decoration: InputDecoration(
                               labelText: AppLocalizations.of(context)!.durationMinutes,
                               prefixIcon: const Icon(Icons.timer_outlined),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          TextFormField(
+                            controller: caloriesController,
+                            keyboardType: TextInputType.number,
+                            inputFormatters: [
+                              FilteringTextInputFormatter.digitsOnly
+                            ],
+                            decoration: InputDecoration(
+                              labelText: AppLocalizations.of(context)!
+                                  .targetCaloriesOptional,
+                              helperText: AppLocalizations.of(context)!
+                                  .targetCaloriesHelper,
+                              helperMaxLines: 3,
+                              prefixIcon:
+                                  const Icon(Icons.local_fire_department),
                               border: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(12),
                               ),
@@ -275,7 +298,7 @@ class _CreateWorkoutScreenState extends State<CreateWorkoutScreen>
                                     exercise: exercise,
                                     sets: type != ExerciseType.cardio
                                         ? int.tryParse(setsController.text) ?? 0
-                                        : 0,
+                                        : 1,
                                     targetReps: type != ExerciseType.cardio
                                         ? int.tryParse(repsController.text) ?? 0
                                         : 0,
@@ -290,6 +313,13 @@ class _CreateWorkoutScreenState extends State<CreateWorkoutScreen>
                                             ? int.tryParse(
                                                 durationController.text)
                                             : null,
+                                    targetCalories: type == ExerciseType.cardio
+                                        ? switch (double.tryParse(
+                                            caloriesController.text)) {
+                                            final kcal? when kcal > 0 => kcal,
+                                            _ => null,
+                                          }
+                                        : null,
                                     alternativeExercises:
                                         existing?.alternativeExercises ?? [],
                                   );
@@ -560,7 +590,8 @@ class _CreateWorkoutScreenState extends State<CreateWorkoutScreen>
   String _exerciseSubtitle(WorkoutExercise we) {
     switch (we.exercise.exerciseType) {
       case ExerciseType.cardio:
-        return AppLocalizations.of(context)!.minutesShort(we.targetDurationMinutes ?? 0);
+        final l10n = AppLocalizations.of(context)!;
+        return formatCardioTarget(l10n, we) ?? l10n.minutesShort(0);
       case ExerciseType.repsOnly:
       case ExerciseType.weightAndReps:
         return formatSetsRepsWeight(AppLocalizations.of(context)!, Units.of(context),
