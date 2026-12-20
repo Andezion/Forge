@@ -64,6 +64,7 @@ WorkoutImportPlan planWorkoutImport({
             targetReps: we.targetReps,
             weight: 0,
             targetDurationMinutes: we.targetDurationMinutes,
+            targetCalories: we.targetCalories,
             alternativeExercises:
                 we.alternativeExercises.map(resolve).toList(),
           ))
