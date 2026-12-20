@@ -65,7 +65,8 @@ class ProgressAnalyticsService {
             if (effectiveWeight > maxWeight) {
               maxWeight = effectiveWeight;
             }
-            totalVolume += effectiveWeight * set.actualReps;
+            totalVolume +=
+                exerciseResult.setVolume(set, bodyWeight: userBodyWeight);
           }
 
           maxWeightPoints.add(ChartDataPoint(
@@ -343,10 +344,7 @@ class ProgressAnalyticsService {
       double dailyVolume = 0;
 
       for (var exerciseResult in history.session.exerciseResults) {
-        for (var set in exerciseResult.setResults) {
-          final effectiveWeight = set.weight > 0 ? set.weight : userBodyWeight;
-          dailyVolume += effectiveWeight * set.actualReps.toDouble();
-        }
+        dailyVolume += exerciseResult.totalVolume(bodyWeight: userBodyWeight);
       }
 
       totalPeriodVolume += dailyVolume;
