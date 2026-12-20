@@ -1,5 +1,6 @@
 import 'package:dyplom/l10n/generated/app_localizations.dart';
 import '../models/exercise.dart';
+import '../models/workout.dart';
 import '../models/workout_session.dart';
 import 'units.dart';
 
@@ -14,6 +15,16 @@ String formatSetsRepsWeight(
   return weightKg > 0 ? '$base @ ${units.weight(weightKg)}' : base;
 }
 
+String? formatCardioTarget(AppLocalizations l10n, WorkoutExercise we) {
+  final minutes = we.targetDurationMinutes;
+  final parts = [
+    if (minutes != null && minutes > 0) l10n.minutesShort(minutes),
+    if (we.progressesByCalories)
+      l10n.kcalValue(we.targetCalories!.round().toString()),
+  ];
+  return parts.isEmpty ? null : parts.join(' · ');
+}
+
 String formatSetResult(
   AppLocalizations l10n,
   Units units,
@@ -22,8 +33,7 @@ String formatSetResult(
 ) {
   switch (type) {
     case ExerciseType.cardio:
-      final minutes = set.durationMinutes ?? (set.durationSeconds / 60).round();
-      final base = l10n.minutesShort(minutes);
+      final base = l10n.minutesShort(set.durationMinutes ?? 0);
       final kcal = set.calories;
       return kcal != null && kcal > 0
           ? '$base · ${l10n.kcalValue(kcal.round().toString())}'
