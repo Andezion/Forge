@@ -31,11 +31,7 @@ class AchievementProgress {
     double totalWeight = 0;
     for (final workout in input.workoutHistory) {
       for (final exercise in workout.session.exerciseResults) {
-        for (final set in exercise.setResults) {
-          if (set.weight > 0 && set.actualReps > 0) {
-            totalWeight += set.weight * set.actualReps;
-          }
-        }
+        totalWeight += exercise.totalVolume();
       }
     }
 
