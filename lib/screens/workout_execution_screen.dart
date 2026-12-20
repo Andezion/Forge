@@ -62,10 +62,7 @@ class _WorkoutExecutionScreenState extends State<WorkoutExecutionScreen>
   int _totalExerciseCount = 0;
   int _insertedAheadCount = 0;
 
-  int? _activeSetIndex;
-  DateTime? _activeSetStartTime;
   List<SetEntry> _setEntries = [];
-  List<int> _setTimers = [];
   List<bool> _setCompleted = [];
 
   AppLocalizations get _l10n => AppLocalizations.of(context)!;
@@ -123,6 +120,10 @@ class _WorkoutExecutionScreenState extends State<WorkoutExecutionScreen>
   SetEntry _newSetEntry(WorkoutExercise we) => SetEntry(
         weightText: _weightFieldText(we.weight),
         minutesText: we.targetDurationMinutes?.toString() ?? '',
+        withCalories: we.progressesByCalories,
+        caloriesText: we.progressesByCalories
+            ? we.targetCalories!.round().toString()
+            : '',
       );
 
   void _initializeSession() {
@@ -147,13 +148,7 @@ class _WorkoutExecutionScreenState extends State<WorkoutExecutionScreen>
       return;
     }
 
-    _currentExerciseResult = ExerciseResult(
-      exercise: _exerciseQueue[0].exercise,
-      targetSets: _exerciseQueue[0].sets,
-      targetReps: _exerciseQueue[0].targetReps,
-      targetWeight: _exerciseQueue[0].weight,
-      setResults: [],
-    );
+    _currentExerciseResult = ExerciseResult.start(_exerciseQueue[0]);
 
     _loadPreviousPerformance();
     _initSetControllers(_exerciseQueue[0]);
@@ -164,9 +159,7 @@ class _WorkoutExecutionScreenState extends State<WorkoutExecutionScreen>
     final numSets = workoutExercise.sets;
     _setEntries =
         List.generate(numSets, (_) => _newSetEntry(workoutExercise));
-    _setTimers = List.filled(numSets, 0, growable: true);
     _setCompleted = List.filled(numSets, false, growable: true);
-    _activeSetIndex = null;
   }
 
   void _loadPreviousPerformance() {
@@ -202,29 +195,16 @@ class _WorkoutExecutionScreenState extends State<WorkoutExecutionScreen>
     setState(() {
       _totalDurationSeconds =
           DateTime.now().difference(_session.startTime).inSeconds;
-      if (_activeSetIndex != null && _activeSetStartTime != null) {
-        _setTimers[_activeSetIndex!] =
-            DateTime.now().difference(_activeSetStartTime!).inSeconds;
-      }
-    });
-  }
-
-  void _startSet(int index) {
-    if (_activeSetIndex != null) return;
-    setState(() {
-      _activeSetIndex = index;
-      _activeSetStartTime = DateTime.now();
-      _setTimers[index] = 0;
     });
   }
 
   void _addSet() {
+    final current = _exerciseQueue[_currentExerciseIndex];
+    if (current.isCardio) return;
     setState(() {
-      final current = _exerciseQueue[_currentExerciseIndex];
       _exerciseQueue[_currentExerciseIndex] =
           current.copyWith(sets: current.sets + 1);
       _setEntries.add(_newSetEntry(current));
-      _setTimers.add(0);
       _setCompleted.add(false);
       _currentExerciseResult = _currentExerciseResult!.copyWith(
         targetSets: _currentExerciseResult!.targetSets + 1,
@@ -257,19 +237,10 @@ class _WorkoutExecutionScreenState extends State<WorkoutExecutionScreen>
       return;
     }
 
-    final elapsedSeconds = _activeSetStartTime != null
-        ? DateTime.now().difference(_activeSetStartTime!).inSeconds
-        : _setTimers[index];
-
     setState(() {
       _setCompleted[index] = true;
-      _activeSetIndex = null;
-      _activeSetStartTime = null;
-
-      _currentExerciseResult!.setResults.add(parsed.values!.toSetResult(
-        setNumber: index + 1,
-        durationSeconds: elapsedSeconds,
-      ));
+      _currentExerciseResult!.setResults
+          .add(parsed.values!.toSetResult(setNumber: index + 1));
     });
   }
 
@@ -288,10 +259,7 @@ class _WorkoutExecutionScreenState extends State<WorkoutExecutionScreen>
     if (fixed == null || !mounted) return;
 
     setState(() {
-      setResults[resultIndex] = fixed.toSetResult(
-        setNumber: old.setNumber,
-        durationSeconds: old.durationSeconds,
-      );
+      setResults[resultIndex] = fixed.toSetResult(setNumber: old.setNumber);
       final entry = _setEntries[index];
       entry.reps.text = fixed.reps > 0 ? fixed.reps.toString() : '';
       entry.weight.text = _weightFieldText(fixed.weight);
@@ -339,13 +307,8 @@ class _WorkoutExecutionScreenState extends State<WorkoutExecutionScreen>
                         exercise: alt,
                         alternativeExercises: newAlts,
                       ));
-                      _currentExerciseResult = ExerciseResult(
-                        exercise: alt,
-                        targetSets: currentWorkoutExercise.sets,
-                        targetReps: currentWorkoutExercise.targetReps,
-                        targetWeight: currentWorkoutExercise.weight,
-                        setResults: [],
-                      );
+                      _currentExerciseResult = ExerciseResult.start(
+                          _exerciseQueue[_currentExerciseIndex]);
                       _initSetControllers(
                           _exerciseQueue[_currentExerciseIndex]);
                       _loadPreviousPerformance();
@@ -663,13 +626,7 @@ class _WorkoutExecutionScreenState extends State<WorkoutExecutionScreen>
         _currentExerciseIndex = 0;
       }
 
-      _currentExerciseResult = ExerciseResult(
-        exercise: _exerciseQueue[_currentExerciseIndex].exercise,
-        targetSets: _exerciseQueue[_currentExerciseIndex].sets,
-        targetReps: _exerciseQueue[_currentExerciseIndex].targetReps,
-        targetWeight: _exerciseQueue[_currentExerciseIndex].weight,
-        setResults: [],
-      );
+      _currentExerciseResult = ExerciseResult.start(_exerciseQueue[_currentExerciseIndex]);
 
       _initSetControllers(_exerciseQueue[_currentExerciseIndex]);
       _loadPreviousPerformance();
@@ -695,13 +652,7 @@ class _WorkoutExecutionScreenState extends State<WorkoutExecutionScreen>
         _currentExerciseIndex = 0;
       }
 
-      _currentExerciseResult = ExerciseResult(
-        exercise: _exerciseQueue[_currentExerciseIndex].exercise,
-        targetSets: _exerciseQueue[_currentExerciseIndex].sets,
-        targetReps: _exerciseQueue[_currentExerciseIndex].targetReps,
-        targetWeight: _exerciseQueue[_currentExerciseIndex].weight,
-        setResults: [],
-      );
+      _currentExerciseResult = ExerciseResult.start(_exerciseQueue[_currentExerciseIndex]);
 
       _initSetControllers(_exerciseQueue[_currentExerciseIndex]);
       _loadPreviousPerformance();
@@ -752,13 +703,7 @@ class _WorkoutExecutionScreenState extends State<WorkoutExecutionScreen>
         _currentExerciseIndex = 0;
       }
 
-      _currentExerciseResult = ExerciseResult(
-        exercise: _exerciseQueue[_currentExerciseIndex].exercise,
-        targetSets: _exerciseQueue[_currentExerciseIndex].sets,
-        targetReps: _exerciseQueue[_currentExerciseIndex].targetReps,
-        targetWeight: _exerciseQueue[_currentExerciseIndex].weight,
-        setResults: [],
-      );
+      _currentExerciseResult = ExerciseResult.start(_exerciseQueue[_currentExerciseIndex]);
 
       _initSetControllers(_exerciseQueue[_currentExerciseIndex]);
       _loadPreviousPerformance();
@@ -1191,10 +1136,8 @@ class _WorkoutExecutionScreenState extends State<WorkoutExecutionScreen>
   String? _targetLabel(WorkoutExercise we) {
     switch (we.exercise.exerciseType) {
       case ExerciseType.cardio:
-        final minutes = we.targetDurationMinutes;
-        return minutes != null && minutes > 0
-            ? _l10n.targetValue(_l10n.minutesShort(minutes))
-            : null;
+        final target = formatCardioTarget(_l10n, we);
+        return target != null ? _l10n.targetValue(target) : null;
       case ExerciseType.repsOnly:
         return we.targetReps > 0 ? _l10n.targetReps(we.targetReps) : null;
       case ExerciseType.weightAndReps:
@@ -1205,8 +1148,8 @@ class _WorkoutExecutionScreenState extends State<WorkoutExecutionScreen>
   }
 
   Widget _buildSetRow(int index, WorkoutExercise currentExercise) {
-    final isActive = _activeSetIndex == index;
     final isCompleted = _setCompleted[index];
+    final isActive = !isCompleted && _setCompleted.indexOf(false) == index;
     final setNum = index + 1;
 
     ExerciseSetResult? prevSet;
@@ -1280,14 +1223,6 @@ class _WorkoutExecutionScreenState extends State<WorkoutExecutionScreen>
                     ],
                   ),
                 ),
-                if (isActive)
-                  Text(
-                    _formatDuration(_setTimers[index]),
-                    style: AppTextStyles.body1.copyWith(
-                      color: AppColors.primary,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
                 const SizedBox(width: 8),
                 FixSetButton(
                   enabled: isCompleted,
@@ -1330,33 +1265,18 @@ class _WorkoutExecutionScreenState extends State<WorkoutExecutionScreen>
                           ),
                           child: Icon(Icons.check, color: AppColors.success),
                         )
-                      : isActive
-                          ? ElevatedButton(
-                              onPressed: () => _completeSetAtIndex(index),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: AppColors.success,
-                                foregroundColor: AppColors.textOnPrimary,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                padding: EdgeInsets.zero,
-                              ),
-                              child: Text(_l10n.done),
-                            )
-                          : ElevatedButton(
-                              onPressed: _activeSetIndex != null
-                                  ? null
-                                  : () => _startSet(index),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: AppColors.primary,
-                                foregroundColor: AppColors.textOnPrimary,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                padding: EdgeInsets.zero,
-                              ),
-                              child: Text(_l10n.start),
+                      : ElevatedButton(
+                          onPressed: () => _completeSetAtIndex(index),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.success,
+                            foregroundColor: AppColors.textOnPrimary,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8),
                             ),
+                            padding: EdgeInsets.zero,
+                          ),
+                          child: Text(_l10n.done),
+                        ),
                 ),
               ],
             ),
@@ -1520,6 +1440,10 @@ class _WorkoutExecutionScreenState extends State<WorkoutExecutionScreen>
                       ),
                       textAlign: TextAlign.center,
                     ),
+                    if (currentExercise.exercise.isUnilateral) ...[
+                      const SizedBox(height: 6),
+                      const PerSideNote(),
+                    ],
                     if (currentExercise.alternativeExercises.isNotEmpty) ...[
                       const SizedBox(height: 8),
                       Center(
@@ -1549,6 +1473,7 @@ class _WorkoutExecutionScreenState extends State<WorkoutExecutionScreen>
                       (i) => _buildSetRow(i, currentExercise),
                     ),
                     const SizedBox(height: 4),
+                    if (!currentExercise.isCardio)
                     Center(
                       child: OutlinedButton.icon(
                         onPressed: _addSet,
