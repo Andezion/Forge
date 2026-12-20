@@ -2888,7 +2888,7 @@
   },
   "progRetry": "Not all reps done — same weight again",
   "progDurationCap": " (sets trimmed to fit your session length)",
-  "progCardioKept": "Cardio — keeping programmed parameters",
+  "progCardioKept": "Cardio — keeping the programmed target",
   "progExcellentReps": "Excellent performance — +{reps} rep target",
   "@progExcellentReps": {
     "placeholders": {
@@ -3226,5 +3226,21 @@
   "injuryDisclaimer": "Load coefficients (from AI, from the offline estimate or set by you) are only a rough guide, not medical advice or a diagnosis. The app and its authors accept no responsibility for injuries or harm to your health. Consult a doctor or physiotherapist, listen to your body and stop any exercise that causes pain — you train at your own risk.",
   "progInjuryContraindicated": "Contraindicated due to injury — load unchanged",
   "progInjuryLimited": " (injury: load limited to {percent}%)",
-  "@progInjuryLimited": {"placeholders": {"percent": {"type": "String"}}}
+  "@progInjuryLimited": {"placeholders": {"percent": {"type": "String"}}},
+  "exerciseSides": "Execution",
+  "exerciseSidesDesc": "Are both sides worked together, or one arm (leg) and then the other?",
+  "sidesBilateral": "Both sides together",
+  "sidesBilateralDesc": "Bench press, squat, pull-ups",
+  "sidesUnilateral": "Each side separately",
+  "sidesUnilateralDesc": "One arm, then the other — volume counts ×2",
+  "perSideNote": "Enter weight and reps for one side — volume counts both sides",
+  "targetCaloriesOptional": "Calorie target (kcal, optional)",
+  "targetCaloriesHelper": "If set, progression raises calories instead of duration",
+  "progCardioMinutesUp": "Target reached — duration +{minutes} min",
+  "@progCardioMinutesUp": {"placeholders": {"minutes": {"type": "String"}}},
+  "progCardioCaloriesUp": "Target reached — calories +{kcal} kcal",
+  "@progCardioCaloriesUp": {"placeholders": {"kcal": {"type": "String"}}},
+  "progCardioRetry": "Target not reached — repeating it",
+  "progCardioHard": "Hard session — keeping the target",
+  "progCardioNoCalories": "No calories logged — target unchanged"
 }
