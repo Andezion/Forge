@@ -5,17 +5,27 @@ class WorkoutExercise {
   final int sets;
   final int targetReps;
   final double weight;
+
   final int? targetDurationMinutes;
+
+  final double? targetCalories;
+
   final List<Exercise> alternativeExercises;
 
   WorkoutExercise({
     required this.exercise,
-    required this.sets,
+    required int sets,
     required this.targetReps,
     required this.weight,
     this.targetDurationMinutes,
+    this.targetCalories,
     this.alternativeExercises = const [],
-  });
+  }) : sets = exercise.exerciseType == ExerciseType.cardio ? 1 : sets;
+
+  bool get isCardio => exercise.exerciseType == ExerciseType.cardio;
+
+  bool get progressesByCalories =>
+      isCardio && targetCalories != null && targetCalories! > 0;
 
   Map<String, dynamic> toJson() {
     return {
@@ -24,6 +34,7 @@ class WorkoutExercise {
       'targetReps': targetReps,
       'weight': weight,
       'targetDurationMinutes': targetDurationMinutes,
+      if (targetCalories != null) 'targetCalories': targetCalories,
       'alternativeExercises':
           alternativeExercises.map((e) => e.toJson()).toList(),
     };
@@ -35,7 +46,8 @@ class WorkoutExercise {
       sets: json['sets'] ?? 0,
       targetReps: json['targetReps'] ?? 0,
       weight: (json['weight'] as num?)?.toDouble() ?? 0.0,
-      targetDurationMinutes: json['targetDurationMinutes'] as int?,
+      targetDurationMinutes: (json['targetDurationMinutes'] as num?)?.toInt(),
+      targetCalories: (json['targetCalories'] as num?)?.toDouble(),
       alternativeExercises: json['alternativeExercises'] != null
           ? (json['alternativeExercises'] as List)
               .map((e) => Exercise.fromJson(e))
@@ -53,6 +65,8 @@ class WorkoutExercise {
     double? weight,
     int? targetDurationMinutes,
     bool clearDuration = false,
+    double? targetCalories,
+    bool clearCalories = false,
     List<Exercise>? alternativeExercises,
   }) {
     return WorkoutExercise(
@@ -63,6 +77,8 @@ class WorkoutExercise {
       targetDurationMinutes: clearDuration
           ? null
           : targetDurationMinutes ?? this.targetDurationMinutes,
+      targetCalories:
+          clearCalories ? null : targetCalories ?? this.targetCalories,
       alternativeExercises:
           alternativeExercises ?? this.alternativeExercises,
     );
