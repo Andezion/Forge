@@ -189,9 +189,8 @@ class _PublicProgramScreenState extends State<PublicProgramScreen> {
 
 String _prescription(BuildContext context, WorkoutExercise we) {
   final l10n = AppLocalizations.of(context)!;
-  if (we.exercise.exerciseType == ExerciseType.cardio &&
-      we.targetDurationMinutes != null) {
-    return '${l10n.setsCount(we.sets)} × ${l10n.minutesShort(we.targetDurationMinutes!)}';
+  if (we.isCardio) {
+    return formatCardioTarget(l10n, we) ?? l10n.minutesShort(0);
   }
   return formatSetsRepsWeight(l10n, Units.of(context),
       sets: we.sets, reps: we.targetReps, weightKg: 0);
