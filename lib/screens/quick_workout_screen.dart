@@ -48,9 +48,6 @@ class _QuickWorkoutScreenState extends State<QuickWorkoutScreen>
   Units get _units => Units.of(context, listen: false);
 
   String _weightFieldText(double kg) => kg > 0 ? _units.weightValue(kg) : '';
-  List<int> _setTimers = [];
-  int? _activeSetIndex;
-  DateTime? _activeSetStartTime;
   ExerciseResult? _previousExercisePerformance;
 
   @override
@@ -98,6 +95,10 @@ class _QuickWorkoutScreenState extends State<QuickWorkoutScreen>
   SetEntry _newSetEntry(WorkoutExercise we) => SetEntry(
         weightText: _weightFieldText(we.weight),
         minutesText: we.targetDurationMinutes?.toString() ?? '',
+        withCalories: we.progressesByCalories,
+        caloriesText: we.progressesByCalories
+            ? we.targetCalories!.round().toString()
+            : '',
       );
 
   void _startTimer() {
@@ -112,12 +113,6 @@ class _QuickWorkoutScreenState extends State<QuickWorkoutScreen>
     setState(() {
       _totalDurationSeconds =
           DateTime.now().difference(_sessionStartTime).inSeconds;
-      if (_activeSetIndex != null &&
-          _mode == _Mode.exercising &&
-          _activeSetStartTime != null) {
-        _setTimers[_activeSetIndex!] =
-            DateTime.now().difference(_activeSetStartTime!).inSeconds;
-      }
     });
   }
 
@@ -164,18 +159,11 @@ class _QuickWorkoutScreenState extends State<QuickWorkoutScreen>
 
     setState(() {
       _currentWorkoutExercise = workoutExercise;
-      _currentExerciseResult = ExerciseResult(
-        exercise: exercise,
-        targetSets: sets,
-        targetReps: 0,
-        targetWeight: workoutExercise.weight,
-        setResults: [],
-      );
+      _currentExerciseResult =
+          ExerciseResult.start(workoutExercise.copyWith(targetReps: 0));
       _setEntries =
           List.generate(sets, (_) => _newSetEntry(workoutExercise));
-      _setTimers = List.filled(sets, 0, growable: true);
       _setCompleted = List.filled(sets, false, growable: true);
-      _activeSetIndex = null;
       _mode = _Mode.exercising;
     });
 
@@ -196,21 +184,12 @@ class _QuickWorkoutScreenState extends State<QuickWorkoutScreen>
     setState(() => _previousExercisePerformance = null);
   }
 
-  void _startSet(int index) {
-    if (_activeSetIndex != null) return;
-    setState(() {
-      _activeSetIndex = index;
-      _activeSetStartTime = DateTime.now();
-      _setTimers[index] = 0;
-    });
-  }
-
   void _addSet() {
+    final current = _currentWorkoutExercise!;
+    if (current.isCardio) return;
     setState(() {
-      final current = _currentWorkoutExercise!;
       _currentWorkoutExercise = current.copyWith(sets: current.sets + 1);
       _setEntries.add(_newSetEntry(current));
-      _setTimers.add(0);
       _setCompleted.add(false);
       _currentExerciseResult = _currentExerciseResult!.copyWith(
         targetSets: _currentExerciseResult!.targetSets + 1,
@@ -240,18 +219,10 @@ class _QuickWorkoutScreenState extends State<QuickWorkoutScreen>
       return;
     }
 
-    final elapsedSeconds = _activeSetStartTime != null
-        ? DateTime.now().difference(_activeSetStartTime!).inSeconds
-        : _setTimers[index];
-
     setState(() {
       _setCompleted[index] = true;
-      _activeSetIndex = null;
-      _activeSetStartTime = null;
-      _currentExerciseResult!.setResults.add(parsed.values!.toSetResult(
-        setNumber: index + 1,
-        durationSeconds: elapsedSeconds,
-      ));
+      _currentExerciseResult!.setResults
+          .add(parsed.values!.toSetResult(setNumber: index + 1));
     });
   }
 
@@ -270,10 +241,7 @@ class _QuickWorkoutScreenState extends State<QuickWorkoutScreen>
     if (fixed == null || !mounted) return;
 
     setState(() {
-      setResults[resultIndex] = fixed.toSetResult(
-        setNumber: old.setNumber,
-        durationSeconds: old.durationSeconds,
-      );
+      setResults[resultIndex] = fixed.toSetResult(setNumber: old.setNumber);
       final entry = _setEntries[index];
       entry.reps.text = fixed.reps > 0 ? fixed.reps.toString() : '';
       entry.weight.text = _weightFieldText(fixed.weight);
@@ -647,8 +615,8 @@ class _QuickWorkoutScreenState extends State<QuickWorkoutScreen>
 
   Widget _buildSetRow(int index) {
     final exercise = _currentWorkoutExercise!;
-    final isActive = _activeSetIndex == index;
     final isCompleted = _setCompleted[index];
+    final isActive = !isCompleted && _setCompleted.indexOf(false) == index;
 
     ExerciseSetResult? prevSet;
     if (_previousExercisePerformance != null &&
@@ -704,8 +672,8 @@ class _QuickWorkoutScreenState extends State<QuickWorkoutScreen>
                       Text(
                         switch (exercise.exercise.exerciseType) {
                           ExerciseType.cardio => _l10n.targetValue(
-                              _l10n.minutesShort(
-                                  exercise.targetDurationMinutes ?? 0)),
+                              formatCardioTarget(_l10n, exercise) ??
+                                  _l10n.minutesShort(0)),
                           ExerciseType.repsOnly => _l10n.bodyweight,
                           ExerciseType.weightAndReps => exercise.weight > 0
                               ? _l10n.targetWeight(
@@ -728,14 +696,6 @@ class _QuickWorkoutScreenState extends State<QuickWorkoutScreen>
                     ],
                   ),
                 ),
-                if (isActive)
-                  Text(
-                    _formatDuration(_setTimers[index]),
-                    style: AppTextStyles.body1.copyWith(
-                      color: AppColors.primary,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
                 const SizedBox(width: 8),
                 FixSetButton(
                   enabled: isCompleted,
@@ -776,33 +736,18 @@ class _QuickWorkoutScreenState extends State<QuickWorkoutScreen>
                           child:
                               Icon(Icons.check, color: AppColors.success),
                         )
-                      : isActive
-                          ? ElevatedButton(
-                              onPressed: () => _completeSetAtIndex(index),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: AppColors.success,
-                                foregroundColor: AppColors.textOnPrimary,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                padding: EdgeInsets.zero,
-                              ),
-                              child: Text(_l10n.done),
-                            )
-                          : ElevatedButton(
-                              onPressed: _activeSetIndex != null
-                                  ? null
-                                  : () => _startSet(index),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: AppColors.primary,
-                                foregroundColor: AppColors.textOnPrimary,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                padding: EdgeInsets.zero,
-                              ),
-                              child: Text(_l10n.start),
+                      : ElevatedButton(
+                          onPressed: () => _completeSetAtIndex(index),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.success,
+                            foregroundColor: AppColors.textOnPrimary,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8),
                             ),
+                            padding: EdgeInsets.zero,
+                          ),
+                          child: Text(_l10n.done),
+                        ),
                 ),
               ],
             ),
@@ -1107,9 +1052,14 @@ class _QuickWorkoutScreenState extends State<QuickWorkoutScreen>
                         .copyWith(color: AppColors.textSecondary),
                     textAlign: TextAlign.center,
                   ),
+                if (exercise.exercise.isUnilateral) ...[
+                  const SizedBox(height: 6),
+                  const PerSideNote(),
+                ],
                 const SizedBox(height: 16),
                 ...List.generate(exercise.sets, _buildSetRow),
                 const SizedBox(height: 4),
+                if (!exercise.isCardio)
                 Center(
                   child: OutlinedButton.icon(
                     onPressed: _addSet,
