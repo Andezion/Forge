@@ -80,6 +80,8 @@ class Exercise {
 
   final List<MuscleGroupTag> muscleGroups;
 
+  final bool isUnilateral;
+
   Exercise({
     required this.id,
     required this.name,
@@ -88,7 +90,10 @@ class Exercise {
     this.exerciseType = ExerciseType.weightAndReps,
     required this.createdAt,
     this.muscleGroups = const [],
+    this.isUnilateral = false,
   });
+
+  int get sidesMultiplier => isUnilateral ? 2 : 1;
 
   Map<String, dynamic> toJson() {
     return {
@@ -99,6 +104,7 @@ class Exercise {
       'exerciseType': exerciseType.name,
       'createdAt': createdAt.toIso8601String(),
       'muscleGroups': muscleGroups.map((mg) => mg.toJson()).toList(),
+      if (isUnilateral) 'unilateral': true,
     };
   }
 
@@ -121,6 +127,7 @@ class Exercise {
               .map((mg) => MuscleGroupTag.fromJson(mg))
               .toList()
           : [],
+      isUnilateral: json['unilateral'] == true,
     );
   }
 
@@ -132,6 +139,7 @@ class Exercise {
     ExerciseType? exerciseType,
     DateTime? createdAt,
     List<MuscleGroupTag>? muscleGroups,
+    bool? isUnilateral,
   }) {
     return Exercise(
       id: id ?? this.id,
@@ -141,6 +149,7 @@ class Exercise {
       exerciseType: exerciseType ?? this.exerciseType,
       createdAt: createdAt ?? this.createdAt,
       muscleGroups: muscleGroups ?? this.muscleGroups,
+      isUnilateral: isUnilateral ?? this.isUnilateral,
     );
   }
 }
