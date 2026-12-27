@@ -1,4 +1,6 @@
-import 'package:flutter/material.dart';
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart' as legacy show Material, MaterialType;
+import 'package:material_ui/material_ui.dart';
 import 'package:dyplom/l10n/generated/app_localizations.dart';
 import 'package:table_calendar/table_calendar.dart';
 import '../constants/app_colors.dart';
@@ -53,79 +55,84 @@ class _FullCalendarScreenState extends State<FullCalendarScreen> {
         children: [
           Container(
             color: AppColors.surface,
-            child: TableCalendar(
-              locale: Localizations.localeOf(context).toString(),
-              firstDay: DateTime.utc(2020, 1, 1),
-              lastDay: DateTime.utc(2030, 12, 31),
-              focusedDay: _focusedDay,
-              selectedDayPredicate: (day) => isSameDay(_selectedDay, day),
-              calendarFormat: CalendarFormat.month,
-              startingDayOfWeek: StartingDayOfWeek.monday,
-              headerStyle: HeaderStyle(
-                formatButtonVisible: false,
-                titleCentered: true,
-                titleTextStyle: AppTextStyles.h4,
-                leftChevronIcon: Icon(
-                  Icons.chevron_left,
-                  color: AppColors.textPrimary,
+            // The month arrows in table_calendar are legacy InkWells and need a
+            // legacy Material ancestor.
+            child: legacy.Material(
+              type: legacy.MaterialType.transparency,
+              child: TableCalendar(
+                locale: Localizations.localeOf(context).toString(),
+                firstDay: DateTime.utc(2020, 1, 1),
+                lastDay: DateTime.utc(2030, 12, 31),
+                focusedDay: _focusedDay,
+                selectedDayPredicate: (day) => isSameDay(_selectedDay, day),
+                calendarFormat: CalendarFormat.month,
+                startingDayOfWeek: StartingDayOfWeek.monday,
+                headerStyle: HeaderStyle(
+                  formatButtonVisible: false,
+                  titleCentered: true,
+                  titleTextStyle: AppTextStyles.h4,
+                  leftChevronIcon: Icon(
+                    Icons.chevron_left,
+                    color: AppColors.textPrimary,
+                  ),
+                  rightChevronIcon: Icon(
+                    Icons.chevron_right,
+                    color: AppColors.textPrimary,
+                  ),
                 ),
-                rightChevronIcon: Icon(
-                  Icons.chevron_right,
-                  color: AppColors.textPrimary,
+                daysOfWeekStyle: DaysOfWeekStyle(
+                  weekdayStyle: AppTextStyles.body2.copyWith(
+                    color: AppColors.textSecondary,
+                    fontWeight: FontWeight.bold,
+                  ),
+                  weekendStyle: AppTextStyles.body2.copyWith(
+                    color: AppColors.textSecondary,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
+                calendarStyle: CalendarStyle(
+                  todayDecoration: BoxDecoration(
+                    color: AppColors.primary.withValues(alpha: 0.3),
+                    shape: BoxShape.circle,
+                  ),
+                  selectedDecoration: BoxDecoration(
+                    color: AppColors.primary,
+                    shape: BoxShape.circle,
+                  ),
+                  defaultTextStyle: AppTextStyles.body1,
+                  weekendTextStyle: AppTextStyles.body1,
+                  selectedTextStyle: AppTextStyles.body1.copyWith(
+                    color: AppColors.textOnPrimary,
+                    fontWeight: FontWeight.bold,
+                  ),
+                  todayTextStyle: AppTextStyles.body1.copyWith(
+                    color: AppColors.primary,
+                    fontWeight: FontWeight.bold,
+                  ),
+                  markerDecoration: BoxDecoration(
+                    color: AppColors.error,
+                    shape: BoxShape.circle,
+                  ),
+                  markersMaxCount: 1,
+                  markerSize: 6,
+                ),
+                onDaySelected: (selectedDay, focusedDay) {
+                  setState(() {
+                    _selectedDay = selectedDay;
+                    _focusedDay = focusedDay;
+                  });
+                },
+                onPageChanged: (focusedDay) {
+                  setState(() {
+                    _focusedDay = focusedDay;
+                  });
+                },
+                eventLoader: (day) {
+                  final dataManager = Provider.of<DataManager>(context);
+                  final hasWorkout = dataManager.hasWorkoutOnDate(day);
+                  return hasWorkout ? [true] : [];
+                },
               ),
-              daysOfWeekStyle: DaysOfWeekStyle(
-                weekdayStyle: AppTextStyles.body2.copyWith(
-                  color: AppColors.textSecondary,
-                  fontWeight: FontWeight.bold,
-                ),
-                weekendStyle: AppTextStyles.body2.copyWith(
-                  color: AppColors.textSecondary,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              calendarStyle: CalendarStyle(
-                todayDecoration: BoxDecoration(
-                  color: AppColors.primary.withValues(alpha: 0.3),
-                  shape: BoxShape.circle,
-                ),
-                selectedDecoration: BoxDecoration(
-                  color: AppColors.primary,
-                  shape: BoxShape.circle,
-                ),
-                defaultTextStyle: AppTextStyles.body1,
-                weekendTextStyle: AppTextStyles.body1,
-                selectedTextStyle: AppTextStyles.body1.copyWith(
-                  color: AppColors.textOnPrimary,
-                  fontWeight: FontWeight.bold,
-                ),
-                todayTextStyle: AppTextStyles.body1.copyWith(
-                  color: AppColors.primary,
-                  fontWeight: FontWeight.bold,
-                ),
-                markerDecoration: BoxDecoration(
-                  color: AppColors.error,
-                  shape: BoxShape.circle,
-                ),
-                markersMaxCount: 1,
-                markerSize: 6,
-              ),
-              onDaySelected: (selectedDay, focusedDay) {
-                setState(() {
-                  _selectedDay = selectedDay;
-                  _focusedDay = focusedDay;
-                });
-              },
-              onPageChanged: (focusedDay) {
-                setState(() {
-                  _focusedDay = focusedDay;
-                });
-              },
-              eventLoader: (day) {
-                final dataManager = Provider.of<DataManager>(context);
-                final hasWorkout = dataManager.hasWorkoutOnDate(day);
-                return hasWorkout ? [true] : [];
-              },
             ),
           ),
           Expanded(

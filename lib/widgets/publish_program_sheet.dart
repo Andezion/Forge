@@ -1,5 +1,5 @@
 import 'package:firebase_auth/firebase_auth.dart' as fb_auth;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:dyplom/l10n/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
 

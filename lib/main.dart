@@ -1,7 +1,6 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:firebase_core/firebase_core.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'firebase_options.dart';
 
@@ -141,12 +140,11 @@ class _MyAppState extends State<MyApp> {
       themeMode: appColor.themeMode,
       themeAnimationDuration: Duration.zero,
       locale: Locale(settings.language.code),
-      localizationsDelegates: const [
-        AppLocalizations.delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-      ],
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      // table_calendar and fl_chart still use package:flutter/material.dart;
+      // the bridge passes our theme and localizations down to them.
+      // ignore: deprecated_member_use
+      builder: (context, child) => MaterialUiCompatibilityBridge(child: child!),
       supportedLocales: const [
         Locale('en'),
         Locale('ru'),

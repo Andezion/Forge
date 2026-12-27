@@ -1,6 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart' as fb_auth;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../models/user_stats.dart';
 import '../models/workout_history.dart';
 import 'avatar_cache.dart';

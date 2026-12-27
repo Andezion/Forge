@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:dyplom/models/body_measurement.dart';
 import 'package:dyplom/widgets/body_measurement_map.dart';

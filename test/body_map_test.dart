@@ -1,7 +1,7 @@
 import 'package:dyplom/models/exercise.dart';
 import 'package:dyplom/widgets/body_map/body_map.dart';
 import 'package:dyplom/widgets/body_map/body_map_data.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
